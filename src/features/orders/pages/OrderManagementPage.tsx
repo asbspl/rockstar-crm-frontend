@@ -2,8 +2,8 @@ import {
     useCallback,
     useEffect,
     useMemo,
+    useRef,
     useState,
-    type CSSProperties,
     type FormEvent,
 } from "react";
 
@@ -13,7 +13,6 @@ import "./OrderManagementPage.css";
 
 import createProformaInvoice from "./ProformaInvoice";
 import createDeliveryChallan from "./DeliveryChallan";
-import { createPortal } from "react-dom";
 
 import ManagementLayout from "../../../components/common/ManagementLayout/ManagementLayout";
 import ConfirmDialog from "../../../components/common/ConfirmDialog/ConfirmDialog";
@@ -80,10 +79,15 @@ type Driver = {
 type DispatchForm = {
     dispatch_sequence_no: string;
     dispatch_date: string;
+
     driver_id: string;
+    driver_mode: "registered" | "manual";
     driver_name: string;
+
+    vehicle_mode: "registered" | "manual";
     vehicle_no: string;
     vehicle_type: string;
+
     contact: string;
     dispatch_status: DispatchStatus;
 };
@@ -143,6 +147,7 @@ const VEHICLE_TYPES = [
     "Van",
     "Other",
 ];
+const FIXED_ALTERNATE_CONTACT = "9049853708";
 const COMMENT_OPTIONS = [
     {
         label: "Looking forward for your business.",
@@ -194,7 +199,7 @@ function emptyForm(): OrderForm {
     expected.setDate(expected.getDate() + 1);
 
     return {
-        company_id: 0,
+        company_id: 1,
         client_id: 0,
         customer_id: null,
         sales_person_id: null,
@@ -217,10 +222,15 @@ function emptyDispatch(): DispatchForm {
     return {
         dispatch_sequence_no: "",
         dispatch_date: localDate(new Date()),
+
         driver_id: "",
+        driver_mode: "registered",
         driver_name: "",
+
+        vehicle_mode: "registered",
         vehicle_no: "",
         vehicle_type: "",
+
         contact: "",
         dispatch_status: "Dispatched",
     };
@@ -287,9 +297,9 @@ async function fetchAllRows(
 
     const total = Number(pagination.total ?? allRows.length);
 
-const actualPageSize = Number(
-    pagination.limit ?? (allRows.length || limit)
-);
+    const actualPageSize = Number(
+        pagination.limit ?? (allRows.length || limit)
+    );
 
     const totalPages = Math.max(
         1,
@@ -438,21 +448,6 @@ function errorMessage(error: unknown, fallback: string): string {
     return value.response?.data?.message || value.message || fallback;
 }
 
-function orderImageUrl(value: string | null | undefined): string {
-    if (!value) {
-        return "";
-    }
-
-    if (/^https?:\/\//i.test(value)) {
-        return value;
-    }
-
-    const base = String(
-        import.meta.env.VITE_API_BASE_URL || ""
-    ).replace(/\/$/, "");
-
-    return `${base}${value.startsWith("/") ? value : `/${value}`}`;
-}
 
 function displayName(
     current: string | null | undefined,
@@ -483,21 +478,146 @@ function generateDispatchSequenceNo(orderId: number, date: string): string {
     return `${orderId}/${String(parsed.getMonth() + 1).padStart(2, "0")}/${String(parsed.getFullYear()).slice(-2)}`;
 }
 
-const menuItemStyle: CSSProperties = {
-    display: "flex",
-    alignItems: "center",
-    gap: 9,
-    width: "100%",
-    textAlign: "left",
-    border: 0,
-    borderRadius: 5,
-    padding: "9px 10px",
-    background: "transparent",
-    cursor: "pointer",
-    whiteSpace: "nowrap",
-    fontSize: 13,
-    color: "#0f172a",
+
+type SearchableOption = {
+    id: number;
+    name: string;
+    searchText?: string;
 };
+
+type SearchableDropdownProps = {
+    options: SearchableOption[];
+    value: string;
+    placeholder: string;
+    disabled?: boolean;
+    required?: boolean;
+    onSelect: (option: SearchableOption) => void;
+    onSearchChange?: (value: string) => void;
+};
+
+function SearchableDropdown({
+    options,
+    value,
+    placeholder,
+    disabled = false,
+    required = false,
+    onSelect,
+}: SearchableDropdownProps) {
+    const [open, setOpen] = useState(false);
+    const [search, setSearch] = useState("");
+    const [debouncedSearch, setDebouncedSearch] = useState("");
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearch(search.trim().toLowerCase());
+        }, 300);
+
+        return () => clearTimeout(timer);
+    }, [search]);
+
+    const filteredOptions = useMemo(() => {
+        if (!debouncedSearch) {
+            return options;
+        }
+
+        return options.filter((option) => {
+            const searchableText = (
+                `${option.name} ${option.searchText ?? ""}`
+            ).toLowerCase();
+
+            return searchableText.includes(debouncedSearch);
+        });
+    }, [options, debouncedSearch]);
+
+    return (
+        <div style={{ position: "relative", width: "100%" }}>
+            <input
+                required={required}
+                disabled={disabled}
+                value={open ? search : value}
+                placeholder={placeholder}
+                autoComplete="off"
+                onFocus={() => {
+                    setSearch("");
+                    setDebouncedSearch("");
+                    setOpen(true);
+                }}
+                onChange={(event) => {
+                    const text = event.target.value;
+                    setSearch(text);
+                    setOpen(true);
+
+                }}
+                onBlur={() => {
+                    setTimeout(() => setOpen(false), 150);
+                }}
+            />
+
+            {open && !disabled && (
+                <div
+                    style={{
+                        position: "absolute",
+                        top: "calc(100% + 4px)",
+                        left: 0,
+                        right: 0,
+                        maxHeight: 220,
+                        overflowY: "auto",
+                        background: "#fff",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: 5,
+                        boxShadow: "0 4px 12px rgba(0,0,0,0.12)",
+                        zIndex: 1000,
+                    }}
+                >
+                    {filteredOptions.length > 0 ? (
+                        filteredOptions.map((option) => (
+                            <button
+                                key={option.id}
+                                type="button"
+                                onMouseDown={(event) =>
+                                    event.preventDefault()
+                                }
+                                onClick={() => {
+                                    onSelect(option);
+                                    setSearch("");
+                                    setDebouncedSearch("");
+                                    setOpen(false);
+                                }}
+                                style={{
+                                    display: "block",
+                                    width: "100%",
+                                    padding: "9px 12px",
+                                    border: 0,
+                                    background: "#fff",
+                                    textAlign: "left",
+                                    cursor: "pointer",
+                                    fontSize: 13,
+                                }}
+                            >
+                                {option.name}
+                            </button>
+                        ))
+                    ) : (
+                        <div
+                            style={{
+                                padding: "12px 14px",
+                                fontSize: 13,
+                                color: "#64748b",
+                                textAlign: "center",
+                                background: "#f8fafc",
+                                borderTop: "1px solid #e2e8f0",
+                                fontStyle: "italic",
+                            }}
+                        >
+                            No options found
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 
 export default function OrderManagementPage() {
     const { hasPermission } = useAuthContext();
@@ -506,35 +626,23 @@ export default function OrderManagementPage() {
     const canDispatchOrder = hasPermission("dispatch.update");
 
 
-const getSiteMapUrl = (order: Order): string => {
-    const site = allCustomerSites.find(
-        (item) => Number(item.id) === Number(order.site_id)
-    );
+    const getSiteMapUrl = (order: Order): string => {
+        const site = allCustomerSites.find(
+            (item) => Number(item.id) === Number(order.site_id)
+        );
 
-    return site?.site_location_map_url || "";
-};
+        return site?.site_location_map_url || "";
+    };
 
     const [customComment, setCustomComment] = useState("");
-const [commentType, setCommentType] = useState("Looking forward for your business.");
+    const [commentType, setCommentType] = useState("Looking forward for your business.");
 
     const [customerSites, setCustomerSites] = useState<CustomerSite[]>([]);
     const [allCustomerSites, setAllCustomerSites] = useState<CustomerSite[]>([]);
     const [orders, setOrders] = useState<Order[]>([]);
 
-    const [existingImages, setExistingImages] = useState<
-        Record<string, string | null>
-    >({
-        image1: null,
-        image2: null,
-        image3: null,
-        image4: null,
-    });
-
     const [openActionId, setOpenActionId] = useState<number | null>(null);
-    const [actionMenuPosition, setActionMenuPosition] = useState({
-        top: 0,
-        left: 0,
-    });
+    const actionDropdownRef = useRef<HTMLDivElement | null>(null);
     const [companies, setCompanies] = useState<Option[]>([]);
     const [clients, setClients] = useState<Option[]>([]);
     const [customers, setCustomers] = useState<Option[]>([]);
@@ -574,6 +682,24 @@ const [commentType, setCommentType] = useState("Looking forward for your busines
         useState<DispatchForm>(emptyDispatch);
     const [dispatchSaving, setDispatchSaving] = useState(false);
 
+    useEffect(() => {
+    if (openActionId === null) return;
+
+    function handleOutsideClick(event: MouseEvent) {
+        const target = event.target as HTMLElement;
+
+        if (!target.closest(".order-actions-dropdown")) {
+            setOpenActionId(null);
+        }
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+
+    return () => {
+        document.removeEventListener("mousedown", handleOutsideClick);
+    };
+}, [openActionId]);
+
     const loadOrders = useCallback(async () => {
         setLoading(true);
         setError("");
@@ -588,6 +714,7 @@ const [commentType, setCommentType] = useState("Looking forward for your busines
             });
 
             setOrders(result.data);
+            console.log("ORDER API RESPONSE:", result.data);
             setTotal(result.pagination.total);
             setTotalPages(result.pagination.totalPages);
         } catch (err) {
@@ -605,17 +732,17 @@ const [commentType, setCommentType] = useState("Looking forward for your busines
     };
 
     const [employees, setEmployees] = useState<EmployeeOption[]>([]);
-    const [employeesLoading, setEmployeesLoading] = useState(false);
+    const [, setEmployeesLoading] = useState(false);
 
     useEffect(() => {
         const fetchEmployees = async () => {
             setEmployeesLoading(true);
 
             try {
-const employeeRows = await fetchAllRows(
-    "/api/employees",
-    "employees"
-);
+                const employeeRows = await fetchAllRows(
+                    "/api/employees",
+                    "employees"
+                );
 
                 const employeeOptions: EmployeeOption[] =
                     employeeRows.map((employee: any) => ({
@@ -653,31 +780,31 @@ const employeeRows = await fetchAllRows(
     }, [loadOrders]);
 
     useEffect(() => {
-    let cancelled = false;
+        let cancelled = false;
 
-    async function loadAllCustomerSites() {
-        try {
-const data = await fetchAllRows(
-    "api/sites",
-    "sites"
-);
+        async function loadAllCustomerSites() {
+            try {
+                const data = await fetchAllRows(
+                    "api/sites",
+                    "sites"
+                );
 
-if (!cancelled) {
-    setAllCustomerSites(
-        data as unknown as CustomerSite[]
-    );
-}
-        } catch (error) {
-            console.error("Failed to load customer sites:", error);
+                if (!cancelled) {
+                    setAllCustomerSites(
+                        data as unknown as CustomerSite[]
+                    );
+                }
+            } catch (error) {
+                console.error("Failed to load customer sites:", error);
+            }
         }
-    }
 
-    void loadAllCustomerSites();
+        void loadAllCustomerSites();
 
-    return () => {
-        cancelled = true;
-    };
-}, []);
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -690,19 +817,19 @@ if (!cancelled) {
             }
 
             try {
-const siteData = await fetchAllRows(
-    "api/sites",
-    "sites",
-    {
-        customer_id: form.customer_id,
-    }
-);
+                const siteData = await fetchAllRows(
+                    "api/sites",
+                    "sites",
+                    {
+                        customer_id: form.customer_id,
+                    }
+                );
 
-if (cancelled) {
-    return;
-}
+                if (cancelled) {
+                    return;
+                }
 
-const siteRows = siteData
+                const siteRows = siteData
                     .map((row): CustomerSite => ({
                         id: idOf(row),
                         site_name: text(
@@ -771,21 +898,21 @@ const siteRows = siteData
             setOptionsLoading(true);
 
 
-const requests = [
-    fetchAllRows("api/companies", "companies"),
+            const requests = [
+                fetchAllRows("api/companies", "companies"),
 
-    fetchAllRows("api/clients", "clients"),
+                fetchAllRows("api/clients", "clients"),
 
-    fetchAllRows("api/customers", "customers"),
+                fetchAllRows("api/customers", "customers"),
 
-    fetchAllRows("api/locations", "locations"),
+                fetchAllRows("api/locations", "locations"),
 
-    fetchAllRows("api/products", "products"),
+                fetchAllRows("api/products", "products"),
 
-    fetchAllRows("api/drivers", "drivers"),
+                fetchAllRows("api/drivers", "drivers"),
 
-    fetchAllRows("api/rate-matrix", "rateMatrices"),
-];
+                fetchAllRows("api/rate-matrix", "rateMatrices"),
+            ];
 
 
 
@@ -796,15 +923,15 @@ const requests = [
                 return;
             }
 
-const getRows = (
-    index: number
-): ApiRow[] => {
-    const result = results[index];
+            const getRows = (
+                index: number
+            ): ApiRow[] => {
+                const result = results[index];
 
-    return result.status === "fulfilled"
-        ? result.value
-        : [];
-};
+                return result.status === "fulfilled"
+                    ? result.value
+                    : [];
+            };
 
             const mapOptions = (data: ApiRow[]): Option[] =>
                 data
@@ -830,17 +957,37 @@ const getRows = (
                     }))
                     .filter((item) => item.id > 0) as Option[];
 
-setCompanies(mapOptions(getRows(0)));
-setClients(mapOptions(getRows(1)));
-setCustomers(mapOptions(getRows(2)));
-setLocations(mapOptions(getRows(3)));
-setProducts(mapOptions(getRows(4)));
+            const mappedCompanies = mapOptions(getRows(0));
+
+            console.log("COMPANY OPTIONS:", getRows(0));
+            console.log("MAPPED COMPANIES:", mappedCompanies);
+
+            setCompanies(mappedCompanies);
+
+            const defaultCompany = mappedCompanies.find(
+                (company) =>
+                    company.name.trim().toLowerCase() ===
+                    "A S Building Solutions Pvt Ltd"
+            );
+
+            if (defaultCompany) {
+                setForm((previous) => ({
+                    ...previous,
+                    company_id: defaultCompany.id,
+                }));
+            }
+
+            setCompanies(mappedCompanies);
+            setClients(mapOptions(getRows(1)));
+            setCustomers(mapOptions(getRows(2)));
+            setLocations(mapOptions(getRows(3)));
+            setProducts(mapOptions(getRows(4)));
 
             const matrixResult = results[6];
 
-const matrixRows = matrixResult.status === "fulfilled"
-    ? matrixResult.value
-    : [];
+            const matrixRows = matrixResult.status === "fulfilled"
+                ? matrixResult.value
+                : [];
 
             setRateMatrices(
                 matrixRows
@@ -924,35 +1071,35 @@ const matrixRows = matrixResult.status === "fulfilled"
     }, [customers, form.client_id]);
 
     const availableProducts = useMemo(() => {
-    if (
-        !form.client_id ||
-        !form.customer_id ||
-        !form.site_id
-    ) {
-        return [];
-    }
+        if (
+            !form.client_id ||
+            !form.customer_id ||
+            !form.site_id
+        ) {
+            return [];
+        }
 
-    const assignedProductIds = new Set(
-        rateMatrices
-            .filter(
-                (rate) =>
-                    Number(rate.client_id) === Number(form.client_id) &&
-                    Number(rate.customer_id) === Number(form.customer_id) &&
-                    Number(rate.site_id) === Number(form.site_id)
-            )
-            .map((rate) => Number(rate.product_id))
-    );
+        const assignedProductIds = new Set(
+            rateMatrices
+                .filter(
+                    (rate) =>
+                        Number(rate.client_id) === Number(form.client_id) &&
+                        Number(rate.customer_id) === Number(form.customer_id) &&
+                        Number(rate.site_id) === Number(form.site_id)
+                )
+                .map((rate) => Number(rate.product_id))
+        );
 
-    return products.filter((product) =>
-        assignedProductIds.has(Number(product.id))
-    );
-}, [
-    products,
-    rateMatrices,
-    form.client_id,
-    form.customer_id,
-    form.site_id,
-]);
+        return products.filter((product) =>
+            assignedProductIds.has(Number(product.id))
+        );
+    }, [
+        products,
+        rateMatrices,
+        form.client_id,
+        form.customer_id,
+        form.site_id,
+    ]);
 
     const selectedCustomerSite = useMemo(() => {
         const siteName = form.customer_site_name.trim().toLowerCase();
@@ -1052,7 +1199,7 @@ const matrixRows = matrixResult.status === "fulfilled"
             return;
         }
 
-        
+
 
         setForm((previous) => {
             let changed = false;
@@ -1131,133 +1278,111 @@ const matrixRows = matrixResult.status === "fulfilled"
         }));
     }
 
-function resetForm() {
-    setForm(emptyForm());
+    function resetForm() {
+        setForm(emptyForm());
 
-    setCommentType("Looking forward for your business.");
-    setCustomComment("");
+        setCommentType("Looking forward for your business.");
+        setCustomComment("");
 
-    setExistingImages({
-        image1: null,
-        image2: null,
-        image3: null,
-        image4: null,
-    });
-
-    setSelectedId(null);
-    setMode(null);
-    setError("");
-}
-function addOrder() {
-    setError("");
-    setNotice("");
-    setSelectedId(null);
-
-    setForm(emptyForm());
-
-    setCommentType("Looking forward for your business.");
-    setCustomComment("");
-
-    setExistingImages({
-        image1: null,
-        image2: null,
-        image3: null,
-        image4: null,
-    });
-
-    setMode("create");
-}
-
-async function editOrder(order: Order) {
-    setError("");
-    setNotice("");
-
-    try {
-        const result = await getOrder(order.id);
-
-        // Restore saved comment
-        const savedComment =
-            result.comment?.trim() ||
-            "Looking forward for your business.";
-
-        const predefinedComment = COMMENT_OPTIONS.find(
-            (option) =>
-                option.value !== "CUSTOM" &&
-                option.value === savedComment
-        );
-
-        setCommentType(
-            predefinedComment
-                ? predefinedComment.value
-                : "CUSTOM"
-        );
-
-        setCustomComment(
-            predefinedComment ? "" : savedComment
-        );
-
-        setForm({
-            company_id: result.company_id,
-            sales_person_id:
-                result.sales_person_id ??
-                employees.find(
-                    (employee) =>
-                        employee.employee_name.trim().toLowerCase() ===
-                        (result.reference ?? "").trim().toLowerCase()
-                )?.id ??
-                null,
-
-            client_id: result.client_id,
-            customer_id: result.customer_id,
-            customer_site_name: result.customer_site_name,
-            site_id:
-                result.site_id ??
-                customerSites.find(
-                    (site) =>
-                        site.site_name === result.customer_site_name &&
-                        Number(site.customer_id) === Number(result.customer_id)
-                )?.id ??
-                null,
-
-            location_id: result.location_id,
-            proforma_date: dateValue(result.proforma_date),
-            expected_shipping_date: dateValue(result.expected_shipping_date),
-
-            reference: result.reference ?? "",
-            comment: savedComment,
-
-            items: result.items?.length
-                ? result.items.map((item) => ({
-                    product_id: item.product_id,
-                    product_name: item.product_name,
-                    unit: item.unit,
-                    quantity: item.quantity,
-                    rate_incl_gst: item.rate_incl_gst,
-                    discount: item.discount,
-                }))
-                : [{ ...emptyLine }],
-
-            image1: null,
-            image2: null,
-            image3: null,
-            image4: null,
-        });
-
-        setExistingImages({
-            image1: result.image1 ?? null,
-            image2: result.image2 ?? null,
-            image3: result.image3 ?? null,
-            image4: result.image4 ?? null,
-        });
-
-        setSelectedId(result.id);
-        setMode("edit");
-    } catch (err) {
-        setError(
-            errorMessage(err, "Unable to load order details.")
-        );
+        setSelectedId(null);
+        setMode(null);
+        setError("");
     }
-}
+    function addOrder() {
+        setError("");
+        setNotice("");
+        setSelectedId(null);
+
+        setForm(emptyForm());
+
+        setCommentType("Looking forward for your business.");
+        setCustomComment("");
+
+        setMode("create");
+    }
+
+    async function editOrder(order: Order) {
+        setError("");
+        setNotice("");
+
+        try {
+            const result = await getOrder(order.id);
+
+            // Restore saved comment
+            const savedComment =
+                result.comment?.trim() ||
+                "Looking forward for your business.";
+
+            const predefinedComment = COMMENT_OPTIONS.find(
+                (option) =>
+                    option.value !== "CUSTOM" &&
+                    option.value === savedComment
+            );
+
+            setCommentType(
+                predefinedComment
+                    ? predefinedComment.value
+                    : "CUSTOM"
+            );
+
+            setCustomComment(
+                predefinedComment ? "" : savedComment
+            );
+
+            setForm({
+                company_id: result.company_id,
+                sales_person_id:
+                    result.sales_person_id ??
+                    employees.find(
+                        (employee) =>
+                            employee.employee_name.trim().toLowerCase() ===
+                            (result.reference ?? "").trim().toLowerCase()
+                    )?.id ??
+                    null,
+
+                client_id: result.client_id,
+                customer_id: result.customer_id,
+                customer_site_name: result.customer_site_name,
+                site_id:
+                    result.site_id ??
+                    customerSites.find(
+                        (site) =>
+                            site.site_name === result.customer_site_name &&
+                            Number(site.customer_id) === Number(result.customer_id)
+                    )?.id ??
+                    null,
+
+                location_id: result.location_id,
+                proforma_date: dateValue(result.proforma_date),
+                expected_shipping_date: dateValue(result.expected_shipping_date),
+
+                reference: result.reference ?? "",
+                comment: savedComment,
+
+                items: result.items?.length
+                    ? result.items.map((item) => ({
+                        product_id: item.product_id,
+                        product_name: item.product_name,
+                        unit: item.unit,
+                        quantity: item.quantity,
+                        rate_incl_gst: item.rate_incl_gst,
+                        discount: item.discount,
+                    }))
+                    : [{ ...emptyLine }],
+
+                image1: null,
+                image2: null,
+                image3: null,
+                image4: null,
+            });
+            setSelectedId(result.id);
+            setMode("edit");
+        } catch (err) {
+            setError(
+                errorMessage(err, "Unable to load order details.")
+            );
+        }
+    }
 
     function updateLine(
         index: number,
@@ -1508,6 +1633,7 @@ async function editOrder(order: Order) {
             resetForm();
             await loadOrders();
 
+
             setNotice(
                 savedMode === "create"
                     ? "Order created successfully."
@@ -1547,6 +1673,7 @@ async function editOrder(order: Order) {
     }
 
     function openDispatch(order: Order) {
+
         setError("");
         setDispatchOrder(order);
 
@@ -1565,25 +1692,78 @@ async function editOrder(order: Order) {
             driver_name: order.driver_name ?? "",
             vehicle_no: order.vehicle_no ?? "",
             vehicle_type: order.vehicle_type ?? "",
-            contact: order.contact ?? "",
+
+            contact: String(order.contact ?? "")
+                .split("/")[0]
+                .trim(),
+
             dispatch_status: order.dispatch_status ?? "Pending",
         });
     }
 
-    function selectDriver(driverId: string) {
+
+    function selectRegisteredDriver(driverId: number) {
         const driver = drivers.find(
-            (entry) => entry.id === Number(driverId)
+            (item) => item.id === driverId
         );
+
+        if (!driver) return;
 
         setDispatchForm((previous) => ({
             ...previous,
-            driver_id: driverId,
-            driver_name: driver?.name ?? "",
-            vehicle_no: driver?.vehicle_no ?? "",
-            vehicle_type: driver?.vehicle_type ?? "",
-            contact: driver?.contact ?? "",
+
+            // Driver details
+            driver_id: String(driver.id),
+            driver_mode: "registered",
+            driver_name: driver.name,
+            contact: driver.contact,
+
+            // Assigned vehicle details
+            vehicle_mode: driver.vehicle_no.trim()
+                ? "registered"
+                : previous.vehicle_mode,
+
+            vehicle_no: driver.vehicle_no || "",
+            vehicle_type: driver.vehicle_type || "",
         }));
     }
+
+    function selectRegisteredVehicle(vehicleNo: string) {
+        const normalizedVehicleNo = vehicleNo.trim().toLowerCase();
+
+        const assignedDriver = drivers.find(
+            (driver) =>
+                driver.vehicle_no.trim().toLowerCase() ===
+                normalizedVehicleNo
+        );
+
+        if (!assignedDriver) {
+            setDispatchForm((previous) => ({
+                ...previous,
+                vehicle_mode: "registered",
+                vehicle_no: vehicleNo,
+                vehicle_type: "",
+            }));
+
+            return;
+        }
+
+        setDispatchForm((previous) => ({
+            ...previous,
+
+            // Selected vehicle
+            vehicle_mode: "registered",
+            vehicle_no: assignedDriver.vehicle_no,
+            vehicle_type: assignedDriver.vehicle_type,
+
+            // Vehicle la assigned driver auto-fill
+            driver_mode: "registered",
+            driver_id: String(assignedDriver.id),
+            driver_name: assignedDriver.name,
+            contact: assignedDriver.contact,
+        }));
+    }
+
 
     async function submitDispatch(
         event: FormEvent<HTMLFormElement>
@@ -1599,9 +1779,10 @@ async function editOrder(order: Order) {
             return;
         }
 
+
         if (
             !dispatchForm.dispatch_date ||
-            !dispatchForm.driver_id
+            !dispatchForm.driver_name.trim()
         ) {
             setError("Date Of Dispatch and Driver Name are required.");
             return;
@@ -1613,10 +1794,11 @@ async function editOrder(order: Order) {
             !dispatchForm.contact.trim()
         ) {
             setError(
-                "Vehicle No, Type Of Vehicle and Contact are required."
+                "Vehicle No, Type Of Vehicle and Driver Contact are required."
             );
             return;
         }
+
 
         const orderBeingDispatched = dispatchOrder;
 
@@ -1625,17 +1807,28 @@ async function editOrder(order: Order) {
         setNotice("");
 
         try {
+
             const payload: DispatchInput = {
                 dispatch_sequence_no:
                     dispatchForm.dispatch_sequence_no.trim(),
+
                 dispatch_date: dispatchForm.dispatch_date,
-                driver_id: Number(dispatchForm.driver_id),
-                driver_name: dispatchForm.driver_name,
+
+                driver_id: dispatchForm.driver_id
+                    ? Number(dispatchForm.driver_id)
+                    : null,
+
+                driver_name: dispatchForm.driver_name.trim(),
+
                 vehicle_no: dispatchForm.vehicle_no.trim(),
+
                 vehicle_type: dispatchForm.vehicle_type,
-                contact: dispatchForm.contact.trim(),
+
+                contact: `${dispatchForm.contact.trim()} / ${FIXED_ALTERNATE_CONTACT}`,
+
                 dispatch_status: dispatchForm.dispatch_status,
             };
+
 
             await saveDispatch(orderBeingDispatched.id, payload);
 
@@ -1675,6 +1868,7 @@ async function editOrder(order: Order) {
                 setPage((previous) => previous - 1);
             } else {
                 await loadOrders();
+
             }
 
             setNotice(`${deleting.pino} deleted successfully.`);
@@ -1876,79 +2070,79 @@ async function editOrder(order: Order) {
         total
     );
 
-const toolbar = mode === null ? (
-    <>
-        <label className="management-page__toolbar-group">
-            <span>Show</span>
+    const toolbar = mode === null ? (
+        <>
+            <label className="management-page__toolbar-group">
+                <span>Show</span>
 
-            <select
-                aria-label="Entries per page"
-                value={limit}
-                onChange={(event) => {
-                    setLimit(Number(event.target.value));
-                    setPage(1);
-                }}
-            >
-                {PAGE_SIZES.map((value) => (
-                    <option key={value} value={value}>
-                        {value}
-                    </option>
-                ))}
-            </select>
-
-            <span>entries</span>
-        </label>
-
-        <div className="management-toolbar-right">
-            <select
-                aria-label="Filter order status"
-                value={statusFilter}
-                onChange={(event) => {
-                    setStatusFilter(event.target.value);
-                    setPage(1);
-                }}
-            >
-                <option value="All">All Statuses</option>
-
-                {ORDER_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                        {status}
-                    </option>
-                ))}
-            </select>
-
-            <select
-                aria-label="Filter dispatch status"
-                value={dispatchFilter}
-                onChange={(event) => {
-                    setDispatchFilter(event.target.value);
-                    setPage(1);
-                }}
-            >
-                <option value="All">All Dispatch Statuses</option>
-
-                {DISPATCH_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                        {status}
-                    </option>
-                ))}
-            </select>
-
-            <label>
-                Search:{" "}
-                <input
-                    type="search"
-                    value={search}
-                    placeholder="Search orders..."
+                <select
+                    aria-label="Entries per page"
+                    value={limit}
                     onChange={(event) => {
-                        setSearch(event.target.value);
+                        setLimit(Number(event.target.value));
                         setPage(1);
                     }}
-                />
+                >
+                    {PAGE_SIZES.map((value) => (
+                        <option key={value} value={value}>
+                            {value}
+                        </option>
+                    ))}
+                </select>
+
+                <span>entries</span>
             </label>
-        </div>
-    </>
-) : null;
+
+            <div className="management-toolbar-right">
+                <select
+                    aria-label="Filter order status"
+                    value={statusFilter}
+                    onChange={(event) => {
+                        setStatusFilter(event.target.value);
+                        setPage(1);
+                    }}
+                >
+                    <option value="All">All Statuses</option>
+
+                    {ORDER_STATUSES.map((status) => (
+                        <option key={status} value={status}>
+                            {status}
+                        </option>
+                    ))}
+                </select>
+
+                <select
+                    aria-label="Filter dispatch status"
+                    value={dispatchFilter}
+                    onChange={(event) => {
+                        setDispatchFilter(event.target.value);
+                        setPage(1);
+                    }}
+                >
+                    <option value="All">All Dispatch Statuses</option>
+
+                    {DISPATCH_STATUSES.map((status) => (
+                        <option key={status} value={status}>
+                            {status}
+                        </option>
+                    ))}
+                </select>
+
+                <label>
+                    Search:{" "}
+                    <input
+                        type="search"
+                        value={search}
+                        placeholder="Search orders..."
+                        onChange={(event) => {
+                            setSearch(event.target.value);
+                            setPage(1);
+                        }}
+                    />
+                </label>
+            </div>
+        </>
+    ) : null;
 
     const pagination = mode === null ? (
         <div className="order-pagination">
@@ -2092,14 +2286,8 @@ const toolbar = mode === null ? (
                                         <td className="table-no-wrap">{order.dispatch_sequence_no || "—"}</td>
 
                                         <td>
-                                            {displayName(
-                                                order.company_name,
-                                                companies,
-                                                order.company_id,
-                                                "—"
-                                            )}
+                                            {companies[0]?.company_name || "A S Building Solutions Pvt Ltd"}
                                         </td>
-
                                         <td>
                                             {displayName(
                                                 order.client_name,
@@ -2120,27 +2308,27 @@ const toolbar = mode === null ? (
 
                                         <td>{order.customer_site_name || order.site_name || "—"}</td>
 
-<td>
-    <div className="order-location-scroll">
-    {getSiteMapUrl(order) ? (
-        <a
-            href={getSiteMapUrl(order)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="order-view-map-link"
-        >
-            View Map
-        </a>
-    ) : (
-        [
-            order.address_line_1,
-            order.address_line_2,
-        ]
-            .filter(Boolean)
-            .join(", ") || "—"
-    )}
-    </div>
-</td>
+                                        <td>
+                                            <div className="order-location-scroll">
+                                                {getSiteMapUrl(order) ? (
+                                                    <a
+                                                        href={getSiteMapUrl(order)}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="order-view-map-link"
+                                                    >
+                                                        View Map
+                                                    </a>
+                                                ) : (
+                                                    [
+                                                        order.address_line_1,
+                                                        order.address_line_2,
+                                                    ]
+                                                        .filter(Boolean)
+                                                        .join(", ") || "—"
+                                                )}
+                                            </div>
+                                        </td>
 
                                         <td className="order-amount table-no-wrap">
                                             ₹ {amount(order.grand_total)}
@@ -2148,148 +2336,129 @@ const toolbar = mode === null ? (
 
 
                                         <td>
-                                            <button
-                                                type="button"
-                                                className={`order-actions-menu-summary ${openActionId === order.id ? "active" : ""
-                                                    }`}
-                                                onClick={(event) => {
-                                                    const button = event.currentTarget;
-                                                    const rect = button.getBoundingClientRect();
-                                                    const menuWidth = 240;
-                                                    const menuHeight = 300;
 
-                                                    if (openActionId === order.id) {
-                                                        setOpenActionId(null);
-                                                        return;
-                                                    }
+                                       <td className="order-actions-cell">
+    <div
+    className="order-actions-dropdown"
+    ref={actionDropdownRef}
+>
+        <button
+            type="button"
+            className={`order-actions-menu-summary ${
+                openActionId === order.id ? "active" : ""
+            }`}
+            onClick={() =>
+                setOpenActionId((previous) =>
+                    previous === order.id ? null : order.id
+                )
+            }
+        >
+            <i className="bi bi-three-dots-vertical" />
+            Actions
+            <i
+                className={`bi ${
+                    openActionId === order.id
+                        ? "bi-chevron-up"
+                        : "bi-chevron-down"
+                }`}
+            />
+        </button>
 
-                                                    const left = Math.max(
-                                                        8,
-                                                        Math.min(
-                                                            rect.right - menuWidth,
-                                                            window.innerWidth - menuWidth - 8
-                                                        )
-                                                    );
+        {openActionId === order.id && (
+            <div className="order-actions-dropdown-menu">
 
-                                                    const openAbove =
-                                                        rect.bottom + menuHeight > window.innerHeight - 8;
+                <button
+                    type="button"
+                    onClick={() => {
+                        setOpenActionId(null);
+                        void printDocument(order, "PI");
+                    }}
+                >
+                    <i className="bi bi-printer-fill" />
+                    Print PI
+                </button>
 
-                                                    setActionMenuPosition({
-                                                        top: openAbove
-                                                            ? Math.max(8, rect.top - menuHeight - 4)
-                                                            : rect.bottom + 4,
-                                                        left,
-                                                    });
+                {canUpdateOrder && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setOpenActionId(null);
+                            void emailDocument(order, "PI");
+                        }}
+                    >
+                        <i className="bi bi-envelope-fill" />
+                        Email PI
+                    </button>
+                )}
 
-                                                    setOpenActionId(order.id);
-                                                }}
-                                            >
-                                                <i className="bi bi-three-dots-vertical" /> Actions
-                                            </button>
+                <button
+                    type="button"
+                    onClick={() => {
+                        setOpenActionId(null);
+                        void previewDocument(order, "PI");
+                    }}
+                >
+                    <i className="bi bi-eye-fill" />
+                    Preview PI
+                </button>
 
-                                            {openActionId === order.id &&
-                                                createPortal(
-                                                    <div
-                                                        className="order-actions-menu__items"
-                                                        style={{
-                                                            top: actionMenuPosition.top,
-                                                            left: actionMenuPosition.left,
-                                                        }}
-                                                        onClick={(event) => event.stopPropagation()}
-                                                    >
-                                                        <button
-                                                            type="button"
-                                                            style={menuItemStyle}
-                                                            onClick={() => {
-                                                                setOpenActionId(null);
-                                                                void printDocument(order, "PI");
-                                                            }}
-                                                        >
-                                                            <i className="bi bi-printer-fill" /> Print PI
-                                                        </button>
+                {canUpdateOrder && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setOpenActionId(null);
+                            void emailDocument(order, "DC");
+                        }}
+                    >
+                        <i className="bi bi-envelope-at-fill" />
+                        Delivery Challan Email
+                    </button>
+                )}
 
-                                                        {canUpdateOrder && (
-                                                            <button
-                                                                type="button"
-                                                                style={menuItemStyle}
-                                                                onClick={() => {
-                                                                    setOpenActionId(null);
-                                                                    void emailDocument(order, "PI");
-                                                                }}
-                                                            >
-                                                                <i className="bi bi-envelope-fill" /> Email PI
-                                                            </button>
-                                                        )}
+                <button
+                    type="button"
+                    onClick={() => {
+                        setOpenActionId(null);
+                        void printDocument(order, "DC");
+                    }}
+                >
+                    <i className="bi bi-file-earmark-pdf-fill" />
+                    Print DC
+                </button>
 
-                                                        <button
-                                                            type="button"
-                                                            style={menuItemStyle}
-                                                            onClick={() => {
-                                                                setOpenActionId(null);
-                                                                void previewDocument(order, "PI");
-                                                            }}
-                                                        >
-                                                            <i className="bi bi-eye-fill" /> Preview PI
-                                                        </button>
+                {canUpdateOrder && (
+                    <button
+                        type="button"
+                        disabled={order.status === "Cancelled"}
+                        onClick={() => {
+                            setOpenActionId(null);
+                            void editOrder(order);
+                        }}
+                    >
+                        <i className="bi bi-pencil-square" />
+                        Edit Order
+                    </button>
+                )}
 
-                                                        {canUpdateOrder && (
-                                                            <button
-                                                                type="button"
-                                                                style={menuItemStyle}
-                                                                onClick={() => {
-                                                                    setOpenActionId(null);
-                                                                    void emailDocument(order, "DC");
-                                                                }}
-                                                            >
-                                                                <i className="bi bi-envelope-at-fill" /> Delivery Challan Email
-                                                            </button>
-                                                        )}
+                {canDeleteOrder && (
+                    <button
+                        type="button"
+                        className="order-actions-delete"
+                        disabled={["Submitted", "Approved"].includes(order.status)}
+                        onClick={() => {
+                            setOpenActionId(null);
+                            setOrderToDelete(order);
+                        }}
+                    >
+                        <i className="bi bi-trash-fill" />
+                        Delete Order
+                    </button>
+                )}
 
-                                                        <button
-                                                            type="button"
-                                                            style={menuItemStyle}
-
-                                                            onClick={() => {
-                                                                setOpenActionId(null);
-                                                                void printDocument(order, "DC");
-                                                            }}
-                                                        >
-                                                            <i className="bi bi-file-earmark-pdf-fill" /> Print DC
-                                                        </button>
-
-                                                        {canUpdateOrder && (
-                                                            <button
-                                                                type="button"
-                                                                style={menuItemStyle}
-                                                                disabled={order.status === "Cancelled"}
-                                                                onClick={() => {
-                                                                    setOpenActionId(null);
-                                                                    void editOrder(order);
-                                                                }}
-                                                            >
-                                                                <i className="bi bi-pencil-square" /> Edit Order
-                                                            </button>
-                                                        )}
-
-                                                        {canDeleteOrder && (
-                                                            <button
-                                                                type="button"
-                                                                style={{
-                                                                    ...menuItemStyle,
-                                                                    color: "#b91c1c",
-                                                                }}
-                                                                disabled={["Submitted", "Approved"].includes(order.status)}
-                                                                onClick={() => {
-                                                                    setOpenActionId(null);
-                                                                    setOrderToDelete(order);
-                                                                }}
-                                                            >
-                                                                <i className="bi bi-trash-fill" /> Delete Order
-                                                            </button>
-                                                        )}
-                                                    </div>,
-                                                    document.body
-                                                )}
+            </div>
+        )}
+    </div>
+</td>
                                         </td>
 
 
@@ -2361,16 +2530,14 @@ const toolbar = mode === null ? (
 
                                 <select
                                     required
-                                    value={form.company_id || ""}
+                                    value={form.company_id || 1}
                                     onChange={(event) =>
                                         setField(
                                             "company_id",
-                                            Number(event.target.value) || 0
+                                            Number(event.target.value) || 1
                                         )
                                     }
                                 >
-                                    <option value="">Select Company</option>
-
                                     {companies.map((item) => (
                                         <option key={item.id} value={item.id}>
                                             {item.name}
@@ -2379,115 +2546,92 @@ const toolbar = mode === null ? (
                                 </select>
                             </label>
 
+
                             <label>
                                 <span>Client *</span>
 
-                                <select
+                                <SearchableDropdown
                                     required
-                                    value={form.client_id || ""}
-                                    onChange={(event) => {
-                                        const id =
-                                            Number(event.target.value) || 0;
-
+                                    options={clients}
+                                    value={displayName("", clients, form.client_id, "")}
+                                    placeholder="Search Client..."
+                                    onSelect={(client) => {
                                         setForm((previous) => ({
                                             ...previous,
-                                            client_id: id,
+                                            client_id: client.id,
                                             customer_id: null,
                                             customer_site_name: "",
                                             site_id: null,
                                             location_id: null,
                                         }));
+                                        setError("");
                                     }}
-                                >
-                                    <option value="">Select Client</option>
-
-                                    {clients.map((item) => (
-                                        <option key={item.id} value={item.id}>
-                                            {item.name}
-                                        </option>
-                                    ))}
-                                </select>
+                                />
                             </label>
+
 
                             <label>
                                 <span>Customer *</span>
 
-                                <select
+                                <SearchableDropdown
                                     required
-                                    value={form.customer_id ?? ""}
                                     disabled={!form.client_id}
-                                    onChange={(event) =>
+                                    options={visibleCustomers}
+                                    value={displayName("", visibleCustomers, form.customer_id, "")}
+                                    placeholder="Search Customer..."
+                                    onSelect={(customer) => {
                                         setForm((previous) => ({
                                             ...previous,
-                                            customer_id: event.target.value
-                                                ? Number(event.target.value)
-                                                : null,
+                                            customer_id: customer.id,
                                             customer_site_name: "",
                                             site_id: null,
                                             location_id: null,
-                                        }))
-                                    }
-                                >
-                                    <option value="">Select Customer</option>
-
-                                    {visibleCustomers.map((item) => (
-                                        <option key={item.id} value={item.id}>
-                                            {item.name}
-                                        </option>
-                                    ))}
-                                </select>
+                                        }));
+                                        setError("");
+                                    }}
+                                />
                             </label>
+
+
 
                             <label>
                                 <span>Customer Site Name *</span>
 
-                                <select
-                                    id="customer_site_name"
-                                    name="customer_site_name"
+                                <SearchableDropdown
                                     required
-                                    value={form.customer_site_name}
                                     disabled={!form.customer_id}
-                                    onChange={(event) => {
-                                        const siteName = event.target.value;
-
-                                        const site = customerSites.find(
-                                            (entry) =>
-                                                entry.site_name === siteName
-                                        );
-
-                                        setForm((previous) => ({
-                                            ...previous,
-                                            customer_site_name: siteName,
-                                            site_id: site?.id ?? null,
-                                            location_id:
-                                                site?.location_id ?? null,
-                                        }));
-
-                                        setError("");
-                                    }}
-                                >
-                                    <option value="">
-                                        {form.customer_id
-                                            ? "Select Customer Site"
-                                            : "Select Customer First"}
-                                    </option>
-
-                                    {customerSites
+                                    options={customerSites
                                         .filter(
                                             (site) =>
                                                 Number(site.customer_id) ===
                                                 Number(form.customer_id)
                                         )
-                                        .map((site) => (
-                                            <option
-                                                key={site.id}
-                                                value={site.site_name}
-                                            >
-                                                {site.site_name}
-                                            </option>
-                                        ))}
-                                </select>
+                                        .map((site) => ({
+                                            id: site.id,
+                                            name: site.site_name,
+                                        }))}
+                                    value={form.customer_site_name}
+                                    placeholder="Search Customer Site..."
+                                    onSelect={(option) => {
+                                        const site = customerSites.find(
+                                            (item) => item.id === option.id
+                                        );
+
+                                        if (!site) {
+                                            return;
+                                        }
+
+                                        setForm((previous) => ({
+                                            ...previous,
+                                            customer_site_name: site.site_name,
+                                            site_id: site.id,
+                                            location_id: site.location_id,
+                                        }));
+                                        setError("");
+                                    }}
+                                />
                             </label>
+
 
                             <div className="order-location-display">
                                 <span>Location</span>
@@ -2552,87 +2696,92 @@ const toolbar = mode === null ? (
                                 />
                             </label>
 
+
                             <label>
                                 <span>Reference</span>
 
-                                <select
-                                    value={form.sales_person_id ?? ""}
-                                    onChange={(event) =>
-                                        setField(
-                                            "sales_person_id",
-                                            event.target.value
-                                                ? Number(event.target.value)
-                                                : null
-                                        )
+                                <SearchableDropdown
+                                    options={employees.map((employee) => ({
+                                        id: employee.id,
+                                        name: employee.employee_name,
+                                    }))}
+                                    value={
+                                        employees.find(
+                                            (employee) =>
+                                                employee.id === Number(form.sales_person_id)
+                                        )?.employee_name ?? form.reference
                                     }
-                                    disabled={employeesLoading}
-                                >
-                                    <option value="">
-                                        {employeesLoading
-                                            ? "Loading employees..."
-                                            : "Select Employee (Optional)"}
-                                    </option>
+                                    placeholder="Search Employee..."
+                                    onSelect={(option) => {
+                                        setForm((previous) => ({
+                                            ...previous,
+                                            sales_person_id: option.id,
+                                            reference: option.name,
+                                        }));
+                                    }}
+                                    onSearchChange={(value) => {
+                                        setForm((previous) => ({
+                                            ...previous,
+                                            sales_person_id: null,
+                                            reference: value,
+                                        }));
+                                    }}
+                                />
+                            </label>
 
-                                    {employees.map((employee) => (
-                                        <option key={employee.id} value={employee.id}>
-                                            {employee.employee_name} ({employee.employee_code})
+
+                            <label>
+                                <span>Note / Comment *</span>
+
+                                <select
+                                    required
+                                    value={commentType}
+                                    onChange={(event) => {
+                                        const value = event.target.value;
+
+                                        setCommentType(value);
+
+                                        if (value === "CUSTOM") {
+                                            setField("comment", customComment);
+                                        } else {
+                                            setField("comment", value);
+                                        }
+                                    }}
+                                >
+                                    {COMMENT_OPTIONS.map((option) => (
+                                        <option
+                                            key={option.value}
+                                            value={option.value}
+                                        >
+                                            {option.label}
                                         </option>
                                     ))}
                                 </select>
                             </label>
 
-    <label>
-        <span>Note / Comment *</span>
+                            {commentType === "CUSTOM" && (
+                                <label>
+                                    <span>Write Custom Comment *</span>
 
-        <select
-            required
-            value={commentType}
-            onChange={(event) => {
-                const value = event.target.value;
+                                    <textarea
+                                        required
+                                        rows={3}
+                                        maxLength={2000}
+                                        placeholder="Type your custom comment here..."
+                                        value={customComment}
+                                        onChange={(event) => {
+                                            const value = event.target.value;
 
-                setCommentType(value);
-
-                if (value === "CUSTOM") {
-                    setField("comment", customComment);
-                } else {
-                    setField("comment", value);
-                }
-            }}
-        >
-            {COMMENT_OPTIONS.map((option) => (
-                <option
-                    key={option.value}
-                    value={option.value}
-                >
-                    {option.label}
-                </option>
-            ))}
-        </select>
-    </label>
-
-    {commentType === "CUSTOM" && (
-        <label>
-            <span>Write Custom Comment *</span>
-
-            <textarea
-                required
-                rows={3}
-                maxLength={2000}
-                placeholder="Type your custom comment here..."
-                value={customComment}
-                onChange={(event) => {
-                    const value = event.target.value;
-
-                    setCustomComment(value);
-                    setField("comment", value);
-                }}
-            />
-        </label>
-    )}
+                                            setCustomComment(value);
+                                            setField("comment", value);
+                                        }}
+                                    />
+                                </label>
+                            )}
 
                         </div>
 
-                        <section className="order-images">
+                        {/* <section className="order-images">
                             <h3>Order Images</h3>
 
                             <div className="order-images__grid">
@@ -2737,7 +2886,7 @@ const toolbar = mode === null ? (
                                     Leave an image field empty to keep the existing image.
                                 </p>
                             )}
-                        </section>
+                        </section> */}
 
                         <div className="order-items-heading">
                             <h3>Order Items *</h3>
@@ -2768,12 +2917,12 @@ const toolbar = mode === null ? (
                                                 <select
                                                     required
                                                     aria-label={`Product for order item ${index + 1}`}
-                                                     disabled={
-            !form.client_id ||
-            !form.customer_id ||
-            !form.site_id ||
-            availableProducts.length === 0
-        }
+                                                    disabled={
+                                                        !form.client_id ||
+                                                        !form.customer_id ||
+                                                        !form.site_id ||
+                                                        availableProducts.length === 0
+                                                    }
                                                     value={item.product_id || ""}
                                                     onChange={(event) =>
                                                         updateLine(
@@ -2783,17 +2932,17 @@ const toolbar = mode === null ? (
                                                         )
                                                     }
                                                 >
-<option value="">
-    {!form.client_id
-        ? "Select Client First"
-        : !form.customer_id
-            ? "Select Customer First"
-            : !form.site_id
-                ? "Select Customer Site First"
-                : availableProducts.length === 0
-                    ? "No Products Assigned in Rate Matrix"
-                    : "Select Product"}
-</option>
+                                                    <option value="">
+                                                        {!form.client_id
+                                                            ? "Select Client First"
+                                                            : !form.customer_id
+                                                                ? "Select Customer First"
+                                                                : !form.site_id
+                                                                    ? "Select Customer Site First"
+                                                                    : availableProducts.length === 0
+                                                                        ? "No Products Assigned in Rate Matrix"
+                                                                        : "Select Product"}
+                                                    </option>
 
                                                     {availableProducts.map((product) => (
                                                         <option
@@ -2827,18 +2976,25 @@ const toolbar = mode === null ? (
                                             <td>
                                                 <input
                                                     required
-                                                    aria-label={`Quantity for order item ${index + 1}`}
+                                                    aria-label={`Quantity for order item ${index}`}
                                                     type="number"
-                                                    min="0.001"
-                                                    step="0.001"
-                                                    value={item.quantity}
-                                                    onChange={(event) =>
-                                                        updateLine(
-                                                            index,
-                                                            "quantity",
-                                                            event.target.value
-                                                        )
-                                                    }
+                                                    min="1"
+                                                    step="1"
+                                                    placeholder="Enter Quantity"
+                                                    value={item.quantity === 0 ? "" : item.quantity}
+                                                    onChange={(event) => {
+                                                        const value = event.target.value;
+
+                                                        if (value === "") {
+                                                            updateLine(index, "quantity", "");
+                                                            return;
+                                                        }
+
+                                                        if (/^\d+$/.test(value)) {
+                                                            updateLine(index, "quantity", value);
+                                                        }
+                                                    }}
+                                                    onWheel={(event) => event.currentTarget.blur()}
                                                 />
                                             </td>
 
@@ -2881,14 +3037,21 @@ const toolbar = mode === null ? (
                                                 />
                                             </td>
 
-                                            <td className="order-amount">
+
+                                            <td className="order-amount table-no-wrap">
                                                 ₹{" "}
-                                                {amount(
-                                                    item.quantity *
-                                                    item.rate_incl_gst -
-                                                    item.discount
-                                                )}
+                                                {(
+                                                    Math.max(
+                                                        0,
+                                                        Number(item.quantity || 0) *
+                                                        Number(item.rate_incl_gst || 0) -
+                                                        Number(item.discount || 0)
+                                                    )
+                                                ).toLocaleString("en-IN", {
+                                                    maximumFractionDigits: 0,
+                                                })}
                                             </td>
+
 
                                             <td>
                                                 <button
@@ -2996,17 +3159,17 @@ const toolbar = mode === null ? (
                                 <label>
                                     <span>Dispatch Sequence No *</span>
 
-<input
-    required
-    value={dispatchForm.dispatch_sequence_no}
-    onChange={(event) =>
-        setDispatchForm((previous) => ({
-            ...previous,
-            dispatch_sequence_no: event.target.value,
-        }))
-    }
-    title="Auto-generated from Order ID, dispatch month, and year. You can edit it."
-/>
+                                    <input
+                                        required
+                                        value={dispatchForm.dispatch_sequence_no}
+                                        onChange={(event) =>
+                                            setDispatchForm((previous) => ({
+                                                ...previous,
+                                                dispatch_sequence_no: event.target.value,
+                                            }))
+                                        }
+                                        title="Auto-generated from Order ID, dispatch month, and year. You can edit it."
+                                    />
                                 </label>
 
                                 <label>
@@ -3032,46 +3195,136 @@ const toolbar = mode === null ? (
                                     />
                                 </label>
 
+
                                 <label>
                                     <span>Driver Name *</span>
 
                                     <select
-                                        required
-                                        value={dispatchForm.driver_id}
-                                        onChange={(event) =>
-                                            selectDriver(event.target.value)
-                                        }
-                                    >
-                                        <option value="">
-                                            Select Driver
-                                        </option>
+                                        value={dispatchForm.driver_mode}
+                                        onChange={(event) => {
+                                            const nextMode = event.target.value as
+                                                "registered" | "manual";
 
-                                        {drivers.map((driver) => (
-                                            <option
-                                                key={driver.id}
-                                                value={driver.id}
-                                            >
-                                                {driver.name}
-                                            </option>
-                                        ))}
+                                            setDispatchForm((previous) => ({
+                                                ...previous,
+                                                driver_mode: nextMode,
+                                                driver_id: "",
+                                                driver_name: "",
+                                                contact: "",
+                                            }));
+                                        }}
+                                    >
+                                        <option value="registered">Registered Driver</option>
+                                        <option value="manual">Manual Driver</option>
                                     </select>
+
+                                    {dispatchForm.driver_mode === "registered" ? (
+                                        <SearchableDropdown
+                                            options={drivers.map((driver) => ({
+                                                id: driver.id,
+                                                name: driver.name,
+                                                searchText: driver.contact,
+                                            }))}
+                                            value={
+                                                drivers.find(
+                                                    (driver) =>
+                                                        driver.id === Number(dispatchForm.driver_id)
+                                                )?.name ?? ""
+                                            }
+                                            placeholder="Search driver name or mobile..."
+                                            onSelect={(option) => {
+                                                selectRegisteredDriver(option.id);
+                                            }}
+                                        />
+                                    ) : (
+                                        <input
+                                            required
+                                            value={dispatchForm.driver_name}
+                                            onChange={(event) => {
+                                                const value = event.target.value;
+
+                                                setDispatchForm((previous) => ({
+                                                    ...previous,
+                                                    driver_id: "",
+                                                    driver_name: value,
+                                                }));
+                                            }}
+                                            placeholder="Enter driver name"
+                                        />
+                                    )}
                                 </label>
+
+
 
                                 <label>
                                     <span>Vehicle No *</span>
 
-                                    <input
-                                        required
-                                        value={dispatchForm.vehicle_no}
-                                        onChange={(event) =>
+                                    <select
+                                        value={dispatchForm.vehicle_mode}
+                                        onChange={(event) => {
+                                            const nextMode = event.target.value as
+                                                "registered" | "manual";
+
                                             setDispatchForm((previous) => ({
                                                 ...previous,
-                                                vehicle_no: event.target.value,
-                                            }))
-                                        }
-                                        placeholder="Enter vehicle number"
-                                    />
+                                                vehicle_mode: nextMode,
+                                                vehicle_no: "",
+                                                vehicle_type: "",
+                                            }));
+                                        }}
+                                    >
+                                        <option value="registered">Registered Vehicle</option>
+                                        <option value="manual">Manual Vehicle</option>
+                                    </select>
+
+                                    {dispatchForm.vehicle_mode === "registered" ? (
+                                        <SearchableDropdown
+                                            options={Array.from(
+                                                new Map(
+                                                    drivers
+                                                        .filter((driver) => driver.vehicle_no.trim())
+                                                        .map((driver) => [
+                                                            driver.vehicle_no.trim().toUpperCase(),
+                                                            {
+                                                                id: driver.id,
+                                                                name: driver.vehicle_no.trim(),
+                                                                searchText: driver.vehicle_type,
+                                                            },
+                                                        ])
+                                                ).values()
+                                            )}
+                                            value={dispatchForm.vehicle_no}
+                                            placeholder="Search or paste vehicle number..."
+                                            onSelect={(option) => {
+                                                const selectedVehicle = drivers.find(
+                                                    (driver) => driver.id === option.id
+                                                );
+
+                                                if (selectedVehicle) {
+                                                    selectRegisteredVehicle(
+                                                        selectedVehicle.vehicle_no
+                                                    );
+                                                }
+                                            }}
+                                        />
+                                    ) : (
+                                        <input
+                                            required
+                                            value={dispatchForm.vehicle_no}
+                                            onChange={(event) => {
+                                                const value = event.target.value;
+
+                                                setDispatchForm((previous) => ({
+                                                    ...previous,
+                                                    vehicle_no: value,
+                                                    vehicle_mode: "manual",
+                                                }));
+                                            }}
+                                            placeholder="Enter vehicle number"
+                                        />
+                                    )}
                                 </label>
+
 
                                 <label>
                                     <span>Type Of Vehicle *</span>
@@ -3098,23 +3351,31 @@ const toolbar = mode === null ? (
                                     </select>
                                 </label>
 
-                                <label>
-                                    <span>Contact *</span>
 
-                                    <input
-                                        required
-                                        type="tel"
-                                        maxLength={15}
-                                        value={dispatchForm.contact}
-                                        onChange={(event) =>
-                                            setDispatchForm((previous) => ({
-                                                ...previous,
-                                                contact: event.target.value,
-                                            }))
-                                        }
-                                        placeholder="Enter contact number"
-                                    />
+                                <label>
+                                    <span>Driver Contact *</span>
+
+                                    <div className="dispatch-contact-field">
+                                        <input
+                                            required
+                                            type="tel"
+                                            maxLength={15}
+                                            value={dispatchForm.contact}
+                                            onChange={(event) =>
+                                                setDispatchForm((previous) => ({
+                                                    ...previous,
+                                                    contact: event.target.value,
+                                                }))
+                                            }
+                                            placeholder="Driver mobile number"
+                                        />
+
+                                        <span className="dispatch-contact-suffix">
+                                            / {FIXED_ALTERNATE_CONTACT}
+                                        </span>
+                                    </div>
                                 </label>
+
 
                                 <label>
                                     <span>Dispatch Status *</span>

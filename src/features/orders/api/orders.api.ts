@@ -47,7 +47,7 @@ export type OrderInput = {
 export type DispatchInput = {
     dispatch_sequence_no?: string;
     dispatch_date: string;
-    driver_id: number;
+    driver_id: number | null;
     driver_name: string;
     vehicle_no: string;
     vehicle_type: string;

@@ -166,6 +166,9 @@ function extractGoogleMapsCoordinates(
 export default function SiteManagementPage() {
     const [sites, setSites] = useState<Site[]>([]);
     const [customers, setCustomers] = useState<CustomerOption[]>([]);
+    const [customerSearch, setCustomerSearch] = useState("");
+    const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
+    const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState("");
     const [locations, setLocations] = useState<LocationOption[]>([]);
     const [optionsLoading, setOptionsLoading] = useState(false);
     const [locationSearch, setLocationSearch] = useState("");
@@ -264,6 +267,16 @@ export default function SiteManagementPage() {
         };
     }, []);
 
+    useEffect(() => {
+    const timer = setTimeout(() => {
+        setDebouncedCustomerSearch(customerSearch.trim());
+    }, 300);
+
+    return () => clearTimeout(timer);
+}, [customerSearch]);
+
+
+
     const filteredLocations = useMemo(() => {
         const query = locationSearch.trim().toLowerCase();
         return locations.filter((location) =>
@@ -271,6 +284,15 @@ export default function SiteManagementPage() {
         );
     }, [locations, locationSearch]);
 
+const filteredCustomers = useMemo(() => {
+    const query = debouncedCustomerSearch.toLowerCase();
+
+    return customers.filter((customer) =>
+        (customer.customer_name || customer.name || "")
+            .toLowerCase()
+            .includes(query),
+    );
+}, [customers, debouncedCustomerSearch]);
     function setField<K extends keyof SiteInput>(key: K, value: SiteInput[K]) {
         setForm((current) => ({ ...current, [key]: value }));
     }
@@ -286,6 +308,9 @@ export default function SiteManagementPage() {
         setError("");
         setNotice("");
         setCapturingLocation(false);
+        setCustomerSearch("");
+setDebouncedCustomerSearch("");
+setCustomerDropdownOpen(false);
     }
 
     async function openForm(nextMode: Mode, site?: Site) {
@@ -689,16 +714,72 @@ export default function SiteManagementPage() {
                                 <span>Site Name *</span>
                                 <input required value={form.site_name} onChange={(event) => setField("site_name", event.target.value)} />
                             </label>
+<label className="site-form-field">
+    <span>Customer *</span>
 
-                            <label className="site-form-field">
-                                <span>Customer *</span>
-                                <select required value={form.customer_id || ""} disabled={saving || optionsLoading} onChange={(event) => setField("customer_id", Number(event.target.value) || 0)}>
-                                    <option value="">{optionsLoading ? "Loading customers..." : "Select customer"}</option>
-                                    {customers.map((customer) => (
-                                        <option key={customer.id} value={customer.id}>{customer.customer_name || customer.name || `Customer ${customer.id}`}</option>
-                                    ))}
-                                </select>
-                            </label>
+    <div className="site-customer-select">
+        <input
+            type="text"
+            placeholder="Search customer..."
+            value={
+                customerDropdownOpen
+                    ? customerSearch
+                    : customers.find(
+                          (customer) =>
+                              customer.id === Number(form.customer_id),
+                      )?.customer_name ||
+                      customers.find(
+                          (customer) =>
+                              customer.id === Number(form.customer_id),
+                      )?.name ||
+                      ""
+            }
+            autoComplete="off"
+            disabled={saving || optionsLoading}
+            onFocus={() => {
+                setCustomerSearch("");
+                setDebouncedCustomerSearch("");
+                setCustomerDropdownOpen(true);
+            }}
+            onChange={(event) => {
+                setCustomerSearch(event.target.value);
+                setCustomerDropdownOpen(true);
+            }}
+        />
+
+        {customerDropdownOpen && (
+            <div className="site-customer-options">
+                {filteredCustomers.length > 0 ? (
+                    filteredCustomers.map((customer) => (
+                        <button
+                            type="button"
+                            key={customer.id}
+                            onMouseDown={(event) =>
+                                event.preventDefault()
+                            }
+                            onClick={() => {
+                                setField("customer_id", customer.id);
+                                setCustomerSearch("");
+                                setDebouncedCustomerSearch("");
+                                setCustomerDropdownOpen(false);
+                            }}
+                        >
+                            {customer.customer_name ||
+                                customer.name ||
+                                `Customer ${customer.id}`}
+                        </button>
+                    ))
+                ) : (
+                    <span>No matching customers found.</span>
+                )}
+            </div>
+        )}
+    </div>
+
+    {!form.customer_id && (
+        <small>Please select a customer.</small>
+    )}
+</label>
 
                             {/* <label className="site-form-field">
                                 <span>Registered Location *</span>

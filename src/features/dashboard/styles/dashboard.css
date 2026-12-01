@@ -399,3 +399,22 @@
     width: 100%;
   }
 }
+
+
+
+.summary-card {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.summary-card:focus-visible {
+  outline: 2px solid var(--primary-color, #2563eb);
+  outline-offset: 3px;
+}
+
+.summary-card:hover {
+  transform: translateY(-2px);
+}

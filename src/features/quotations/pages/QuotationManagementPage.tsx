@@ -97,8 +97,8 @@ type ProductOption = {
 type QuotationLine = {
     product_id: number;
     unit: string;
-    quantity: number;
-    rate_incl_gst: number;
+    quantity: number | "";
+    rate_incl_gst: number | "";
 };
 
 type QuotationForm = Omit<QuotationInput, "items"> & {
@@ -613,9 +613,24 @@ export default function QuotationManagementPage() {
                     : [];
             };
 
-            setCompanies(
-                validOptions(rowsAt(0, ["companies"]).map(mapCompany))
-            );
+const loadedCompanies = validOptions(
+    rowsAt(0, ["companies"]).map(mapCompany)
+);
+
+setCompanies(loadedCompanies);
+
+const defaultCompany = loadedCompanies.find(
+    (company) =>
+        getCompanyName(company).trim().toLowerCase() ===
+        "a s building solutions pvt ltd"
+);
+
+if (defaultCompany) {
+    setForm((previous) => ({
+        ...previous,
+        company_id: defaultCompany.id,
+    }));
+}
             setClients(
                 validOptions(rowsAt(1, ["clients"]).map(mapClient))
             );
@@ -783,7 +798,15 @@ export default function QuotationManagementPage() {
         setNotice("");
         setSelectedId(null);
         setSavedQuotationLocation(null);
-        setForm(createEmptyForm());
+        setForm({
+    ...createEmptyForm(),
+    company_id:
+        companies.find(
+            (company) =>
+                getCompanyName(company).trim().toLowerCase() ===
+                "a s building solutions pvt ltd"
+        )?.id ?? 0,
+});
         resetAddLocation();
         setMode("create");
     }
@@ -880,10 +903,10 @@ export default function QuotationManagementPage() {
                         ...line,
                         product_id: productId,
                         unit: product?.unit || line.unit,
-                        rate_incl_gst:
-                            product != null
-                                ? product.standard_rate
-                                : line.rate_incl_gst,
+rate_incl_gst:
+    product != null
+        ? Math.round(product.standard_rate)
+        : line.rate_incl_gst,
                     };
                 }
 
@@ -891,10 +914,10 @@ export default function QuotationManagementPage() {
                     return { ...line, unit: value };
                 }
 
-                return {
-                    ...line,
-                    [field]: value === "" ? 0 : Number(value),
-                };
+return {
+    ...line,
+    [field]: value === "" ? "" : Number(value),
+};
             }),
         }));
     }
@@ -1036,23 +1059,23 @@ export default function QuotationManagementPage() {
             return;
         }
 
-        if (
-            !form.items.length ||
-            form.items.some(
-                (item) =>
-                    !item.product_id ||
-                    !item.unit.trim() ||
-                    !Number.isFinite(item.quantity) ||
-                    item.quantity <= 0 ||
-                    !Number.isFinite(item.rate_incl_gst) ||
-                    item.rate_incl_gst < 0
-            )
-        ) {
-            setError(
-                "Complete every item with a Product, Unit, valid Quantity and Rate."
-            );
-            return;
-        }
+if (
+    !form.items.length ||
+    form.items.some(
+        (item) =>
+            !item.product_id ||
+            !item.unit.trim() ||
+            !Number.isFinite(Number(item.quantity)) ||
+            Number(item.quantity) <= 0 ||
+            !Number.isFinite(Number(item.rate_incl_gst)) ||
+            Number(item.rate_incl_gst) < 0
+    )
+) {
+    setError(
+        "Complete every item with a Product, Unit, valid Quantity and Rate."
+    );
+    return;
+}
 
         if (
             !form.quotation_date ||
@@ -2037,38 +2060,33 @@ const toolbar =
                                 />
                             </label>
 
-                            <label>
-                                <span>Reference *</span>
-                                <input
-                                    type="text"
-                                    required
-                                    maxLength={200}
-                                    value={form.reference}
-                                    placeholder="Reference"
-                                    onChange={(event) =>
-                                        setFormField(
-                                            "reference",
-                                            event.target.value
-                                        )
-                                    }
-                                />
-                            </label>
+<label>
+    <span>Reference *</span>
+    <input
+        type="text"
+        required
+        maxLength={200}
+        value={form.reference}
+        placeholder="Reference"
+        onChange={(event) =>
+            setFormField("reference", event.target.value)
+        }
+    />
+</label>
 
-                            <label className="quotation-form__comment">
-                                <span>Comment *</span>
-                                <textarea
-                                    required
-                                    rows={3}
-                                    maxLength={5000}
-                                    value={form.comment}
-                                    onChange={(event) =>
-                                        setFormField(
-                                            "comment",
-                                            event.target.value
-                                        )
-                                    }
-                                />
-                            </label>
+<label className="quotation-form__comment">
+    <span>Comment *</span>
+    <textarea
+        required
+        rows={1}
+        maxLength={5000}
+        value={form.comment}
+        placeholder="Enter Comment"
+        onChange={(event) =>
+            setFormField("comment", event.target.value)
+        }
+    />
+</label>
                         </div>
 
                         <div className="quotation-items-heading">
@@ -2143,47 +2161,47 @@ const toolbar =
                                             </td>
 
                                             <td>
-                                                <input
-                                                    required
-                                                    aria-label={`Quantity for quotation item ${index + 1}`}
-                                                    type="number"
-                                                    min="0.001"
-                                                    step="0.001"
-                                                    value={item.quantity}
-                                                    onChange={(event) =>
-                                                        updateLine(
-                                                            index,
-                                                            "quantity",
-                                                            event.target.value
-                                                        )
-                                                    }
-                                                />
+<input
+    required
+    aria-label={`Quantity for quotation item ${index + 1}`}
+    type="number"
+    min="1"
+    step="1"
+    value={item.quantity}
+    onChange={(event) =>
+        updateLine(
+            index,
+            "quantity",
+            event.target.value
+        )
+    }
+/>
                                             </td>
 
                                             <td>
-                                                <input
-                                                    required
-                                                    aria-label={`Rate for quotation item ${index + 1}`}
-                                                    type="number"
-                                                    min="0"
-                                                    step="0.01"
-                                                    value={item.rate_incl_gst}
-                                                    onChange={(event) =>
-                                                        updateLine(
-                                                            index,
-                                                            "rate_incl_gst",
-                                                            event.target.value
-                                                        )
-                                                    }
-                                                />
+<input
+    required
+    aria-label={`Rate for quotation item ${index + 1}`}
+    type="number"
+    min="0"
+    step="1"
+    value={item.rate_incl_gst || ""}
+    onChange={(event) =>
+        updateLine(
+            index,
+            "rate_incl_gst",
+            event.target.value
+        )
+    }
+/>
                                             </td>
 
-                                            <td className="quotation-amount">
-                                                {formatAmount(
-                                                    item.quantity *
-                                                        item.rate_incl_gst
-                                                )}
-                                            </td>
+<td className="quotation-amount">
+    {formatAmount(
+        Number(item.quantity || 0) *
+        Number(item.rate_incl_gst || 0)
+    )}
+</td>
 
                                             <td>
                                                 <button

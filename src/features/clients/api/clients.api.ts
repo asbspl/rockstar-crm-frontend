@@ -44,6 +44,10 @@ export interface Client {
     dealer_registration_document_path: string | null;
     visiting_card_front: string | null;
     visiting_card_back: string | null;
+    udyam_certificate_path: string | null;
+    client_photo_path: string | null;
+    shop_act_license_path: string | null;
+    electricity_bill_path: string | null;
     created_at?: string;
     updated_at?: string;
 }
@@ -86,6 +90,10 @@ export interface ClientInput {
     dealer_registration_document: File | null;
     visiting_card_front: File | null;
     visiting_card_back: File | null;
+    udyam_certificate: File | null;
+    client_photo: File | null;
+    shop_act_license: File | null;
+    electricity_bill: File | null;
 
 }
 

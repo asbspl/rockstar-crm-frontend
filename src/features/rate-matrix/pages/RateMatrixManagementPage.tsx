@@ -43,6 +43,8 @@ type SiteOption = {
     site_name?: string;
     customer_id?: number | string | null;
     location_id?: number | string | null;
+    line_1?: string | null;
+    line_2?: string | null;
 };
 
 type LocationOption = {
@@ -161,9 +163,9 @@ async function fetchAllRows(
 
     const pagination = responseData.pagination as
         | {
-              total?: number;
-              totalPages?: number;
-          }
+            total?: number;
+            totalPages?: number;
+        }
         | undefined;
 
     const total = Number(pagination?.total ?? allRows.length);
@@ -237,13 +239,6 @@ function getSiteName(site: SiteOption): string {
     return site.site_name || `Site ${site.id}`;
 }
 
-function getLocationName(location: LocationOption): string {
-    return (
-        location.location_name ||
-        location.name ||
-        `Location ${location.id}`
-    );
-}
 
 function getProductName(product: ProductOption): string {
     return (
@@ -253,14 +248,151 @@ function getProductName(product: ProductOption): string {
     );
 }
 
+type SearchDropdownOption = {
+    id: number;
+    label: string;
+};
+
+type SearchableDropdownProps = {
+    options: SearchDropdownOption[];
+    value: number;
+    placeholder: string;
+    disabled?: boolean;
+    required?: boolean;
+    onChange: (id: number) => void;
+};
+
+function SearchableDropdown({
+    options,
+    value,
+    placeholder,
+    disabled = false,
+    required = false,
+    onChange,
+}: SearchableDropdownProps) {
+    const [open, setOpen] = useState(false);
+    const [search, setSearch] = useState("");
+    const [debouncedSearch, setDebouncedSearch] = useState("");
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearch(search.trim().toLowerCase());
+        }, 300);
+
+        return () => clearTimeout(timer);
+    }, [search]);
+
+    const filteredOptions = useMemo(() => {
+        if (!debouncedSearch) return options;
+
+        return options.filter((option) =>
+            option.label.toLowerCase().includes(debouncedSearch)
+        );
+    }, [options, debouncedSearch]);
+
+    const selectedOption = options.find(
+        (option) => option.id === value
+    );
+
+    return (
+        <div style={{ position: "relative", width: "100%" }}>
+            <input
+                required={required}
+                disabled={disabled}
+                autoComplete="off"
+                placeholder={placeholder}
+                value={open ? search : selectedOption?.label || ""}
+                onFocus={() => {
+                    setSearch("");
+                    setDebouncedSearch("");
+                    setOpen(true);
+                }}
+                onChange={(event) => {
+                    setSearch(event.target.value);
+                    setOpen(true);
+                }}
+                onBlur={() => {
+                    setTimeout(() => setOpen(false), 150);
+                }}
+            />
+
+            {open && !disabled && (
+                <div
+                    style={{
+                        position: "absolute",
+                        top: "calc(100% + 4px)",
+                        left: 0,
+                        right: 0,
+                        maxHeight: 220,
+                        overflowY: "auto",
+                        background: "#fff",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: 5,
+                        boxShadow: "0 4px 12px rgba(0,0,0,0.12)",
+                        zIndex: 1000,
+                    }}
+                >
+                    {filteredOptions.length > 0 ? (
+                        filteredOptions.map((option) => (
+                            <button
+                                key={option.id}
+                                type="button"
+                                onMouseDown={(event) =>
+                                    event.preventDefault()
+                                }
+                                onClick={() => {
+                                    onChange(option.id);
+                                    setSearch("");
+                                    setDebouncedSearch("");
+                                    setOpen(false);
+                                }}
+                                style={{
+                                    display: "block",
+                                    width: "100%",
+                                    padding: "9px 12px",
+                                    border: 0,
+                                    background:
+                                        option.id === value
+                                            ? "#eff6ff"
+                                            : "#fff",
+                                    textAlign: "left",
+                                    cursor: "pointer",
+                                    fontSize: 13,
+                                    color: "#334155",
+                                }}
+                            >
+                                {option.label}
+                            </button>
+                        ))
+                    ) : (
+                        <div
+                            style={{
+                                padding: "12px 14px",
+                                fontSize: 13,
+                                color: "#64748b",
+                                textAlign: "center",
+                                background: "#f8fafc",
+                                borderTop: "1px solid #e2e8f0",
+                                fontStyle: "italic",
+                            }}
+                        >
+                            No options found
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 function formatRate(rate: number | string): string {
     const amount = Number(rate);
 
     return Number.isFinite(amount)
         ? amount.toLocaleString("en-IN", {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-          })
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        })
         : "0.00";
 }
 
@@ -274,7 +406,7 @@ export default function RateMatrixManagementPage() {
         []
     );
     const [sites, setSites] = useState<SiteOption[]>([]);
-    const [locations, setLocations] = useState<LocationOption[]>(
+    const [,setLocations] = useState<LocationOption[]>(
         []
     );
     const [products, setProducts] = useState<ProductOption[]>([]);
@@ -345,13 +477,13 @@ export default function RateMatrixManagementPage() {
             setOptionsLoading(true);
 
             try {
-const results = await Promise.allSettled([
-    fetchAllRows("api/clients", "clients"),
-    fetchAllRows("api/customers", "customers"),
-    fetchAllRows("api/sites", "sites"),
-    fetchAllRows("api/locations", "locations"),
-    fetchAllRows("api/products", "products"),
-]);
+                const results = await Promise.allSettled([
+                    fetchAllRows("api/clients", "clients"),
+                    fetchAllRows("api/customers", "customers"),
+                    fetchAllRows("api/sites", "sites"),
+                    fetchAllRows("api/locations", "locations"),
+                    fetchAllRows("api/products", "products"),
+                ]);
 
                 if (cancelled) return;
 
@@ -364,7 +496,7 @@ const results = await Promise.allSettled([
                 ] = results;
 
                 if (clientResponse.status === "fulfilled") {
-                 const rows = clientResponse.value;
+                    const rows = clientResponse.value;
 
                     setClients(
                         rows
@@ -386,7 +518,7 @@ const results = await Promise.allSettled([
                 }
 
                 if (customerResponse.status === "fulfilled") {
-                  const rows = customerResponse.value;
+                    const rows = customerResponse.value;
 
                     setCustomers(
                         rows
@@ -418,9 +550,7 @@ const results = await Promise.allSettled([
                         rows
                             .map((row) => ({
                                 id: optionId(row),
-                                site_name: String(
-                                    row.site_name ?? ""
-                                ),
+                                site_name: String(row.site_name ?? ""),
                                 customer_id:
                                     row.customer_id == null
                                         ? null
@@ -429,6 +559,8 @@ const results = await Promise.allSettled([
                                     row.location_id == null
                                         ? null
                                         : Number(row.location_id),
+                                line_1: String(row.line_1 ?? ""),
+                                line_2: String(row.line_2 ?? ""),
                             }))
                             .filter(
                                 (row) =>
@@ -439,7 +571,7 @@ const results = await Promise.allSettled([
                 }
 
                 if (locationResponse.status === "fulfilled") {
-                   const rows = locationResponse.value;
+                    const rows = locationResponse.value;
 
                     setLocations(
                         rows
@@ -475,9 +607,9 @@ const results = await Promise.allSettled([
                                 ),
                                 standard_rate:
                                     row.standard_rate as
-                                        | number
-                                        | string
-                                        | undefined,
+                                    | number
+                                    | string
+                                    | undefined,
                             }))
                             .filter(
                                 (row) =>
@@ -539,6 +671,65 @@ const results = await Promise.allSettled([
         );
     }, [sites, form.customer_id]);
 
+
+    const selectedSite = useMemo(() => {
+        if (!form.site_id) return null;
+
+        return sites.find(
+            (site) => site.id === Number(form.site_id)
+        ) ?? null;
+    }, [sites, form.site_id]);
+
+    const selectedSiteLocationName = useMemo(() => {
+        if (!selectedSite) return "";
+
+        return [
+            selectedSite.line_1,
+            selectedSite.line_2,
+        ]
+            .map((value) => value?.trim())
+            .filter(Boolean)
+            .join(", ");
+    }, [selectedSite]);
+
+    const clientDropdownOptions = useMemo(
+        () =>
+            clients.map((client) => ({
+                id: client.id,
+                label: getClientName(client),
+            })),
+        [clients]
+    );
+
+    const customerDropdownOptions = useMemo(
+        () =>
+            filteredCustomers.map((customer) => ({
+                id: customer.id,
+                label: getCustomerName(customer),
+            })),
+        [filteredCustomers]
+    );
+
+    const siteDropdownOptions = useMemo(
+        () =>
+            filteredSites.map((site) => ({
+                id: site.id,
+                label: getSiteName(site),
+            })),
+        [filteredSites]
+    );
+
+
+    const productDropdownOptions = useMemo(
+        () =>
+            products.map((product) => ({
+                id: product.id,
+                label: product.product_code
+                    ? `${product.product_code} — ${getProductName(product)}`
+                    : getProductName(product),
+            })),
+        [products]
+    );
 
     const selectedProduct = useMemo(
         () =>
@@ -620,25 +811,19 @@ const results = await Promise.allSettled([
         }
     }
 
-    function handleSiteChange(value: string) {
-        const siteId = Number(value) || 0;
-        const site = sites.find((item) => item.id === siteId);
+function handleSiteChange(value: string) {
+    const siteId = Number(value) || 0;
 
-        setField("site_id", siteId);
+    const site = sites.find(
+        (item) => item.id === siteId
+    );
 
-        if (
-            site?.location_id != null &&
-            locations.some(
-                (location) =>
-                    location.id === Number(site.location_id)
-            )
-        ) {
-            setField(
-                "location_id",
-                Number(site.location_id)
-            );
-        }
-    }
+    setForm((current) => ({
+        ...current,
+        site_id: siteId,
+        location_id: Number(site?.location_id) || 0,
+    }));
+}
 
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -662,9 +847,8 @@ const results = await Promise.allSettled([
             setError("Please select a Customer Site Name.");
             return;
         }
-
-        if (!form.location_id) {
-            setError("Please select a Location.");
+        if (!selectedSiteLocationName.trim()) {
+            setError("Selected Customer Site does not have an address.");
             return;
         }
 
@@ -785,91 +969,91 @@ const results = await Promise.allSettled([
             }
             formAction={mode === "create" ? "create" : "update"}
             error={alert}
-toolbar={
-    mode === null ? (
-        <>
-            {/* Show entries */}
-            <div className="management-page__toolbar-group">
-                <label htmlFor="rate-matrix-limit">
-                    Show
-                </label>
+            toolbar={
+                mode === null ? (
+                    <>
+                        {/* Show entries */}
+                        <div className="management-page__toolbar-group">
+                            <label htmlFor="rate-matrix-limit">
+                                Show
+                            </label>
 
-                <select
-                    id="rate-matrix-limit"
-                    value={limit}
-                    onChange={(event) => {
-                        setLimit(Number(event.target.value));
-                        setPage(1);
-                    }}
-                >
-                    {[10, 25, 50, 100].map((number) => (
-                        <option key={number} value={number}>
-                            {number}
-                        </option>
-                    ))}
-                </select>
+                            <select
+                                id="rate-matrix-limit"
+                                value={limit}
+                                onChange={(event) => {
+                                    setLimit(Number(event.target.value));
+                                    setPage(1);
+                                }}
+                            >
+                                {[10, 25, 50, 100].map((number) => (
+                                    <option key={number} value={number}>
+                                        {number}
+                                    </option>
+                                ))}
+                            </select>
 
-                <span>entries</span>
-            </div>
+                            <span>entries</span>
+                        </div>
 
-            {/* Search */}
-            <div className="management-page__toolbar-group">
-                <label htmlFor="rate-matrix-search">
-                    Search:
-                </label>
+                        {/* Search */}
+                        <div className="management-page__toolbar-group">
+                            <label htmlFor="rate-matrix-search">
+                                Search:
+                            </label>
 
-                <input
-                    id="rate-matrix-search"
-                    type="search"
-                    value={search}
-                    placeholder="Search Rate Matrix..."
-                    onChange={(event) => {
-                        setSearch(event.target.value);
-                        setPage(1);
-                    }}
-                />
-            </div>
-        </>
-    ) : null
-}
-pagination={
-    mode === null ? (
-        <>
-            <span className="management-page__pagination-info">
-                Showing{" "}
-                {total === 0 ? 0 : startIndex + 1} to{" "}
-                {Math.min(startIndex + rateMatrices.length, total)}{" "}
-                of {total} entries
-            </span>
+                            <input
+                                id="rate-matrix-search"
+                                type="search"
+                                value={search}
+                                placeholder="Search Rate Matrix..."
+                                onChange={(event) => {
+                                    setSearch(event.target.value);
+                                    setPage(1);
+                                }}
+                            />
+                        </div>
+                    </>
+                ) : null
+            }
+            pagination={
+                mode === null ? (
+                    <>
+                        <span className="management-page__pagination-info">
+                            Showing{" "}
+                            {total === 0 ? 0 : startIndex + 1} to{" "}
+                            {Math.min(startIndex + rateMatrices.length, total)}{" "}
+                            of {total} entries
+                        </span>
 
-            <div className="management-page__pagination-controls">
-                <button
-                    type="button"
-                    disabled={page <= 1 || loading}
-                    onClick={() => {
-                        setPage((current) => current - 1);
-                    }}
-                >
-                    Previous
-                </button>
+                        <div className="management-page__pagination-controls">
+                            <button
+                                type="button"
+                                disabled={page <= 1 || loading}
+                                onClick={() => {
+                                    setPage((current) => current - 1);
+                                }}
+                            >
+                                Previous
+                            </button>
 
-                <span>
-                    Page {page} of {totalPages}
-                </span>
+                            <span>
+                                Page {page} of {totalPages}
+                            </span>
 
-                <button
-                    type="button"
-                    disabled={page >= totalPages || loading}
-                    onClick={() => {
-                        setPage((current) => current + 1);
-                    }}
-                >
-                    Next
-                </button>
-            </div>
-        </>
-    ) : null
-}
+                            <button
+                                type="button"
+                                disabled={page >= totalPages || loading}
+                                onClick={() => {
+                                    setPage((current) => current + 1);
+                                }}
+                            >
+                                Next
+                            </button>
+                        </div>
+                    </>
+                ) : null
+            }
         >
             {mode === null ? (
                 <div className="rate-matrix-table-wrapper">
@@ -915,7 +1099,27 @@ pagination={
                                         <td>
                                             {item.customer_site_name || "—"}
                                         </td>
-                                        <td>{item.location_name || "—"}</td>
+<td>
+    {(() => {
+        const site = sites.find(
+            (site) => site.id === Number(item.site_id)
+        );
+
+        const siteAddress = [
+            site?.line_1,
+            site?.line_2,
+        ]
+            .map((value) => value?.trim())
+            .filter(Boolean)
+            .join(", ");
+
+        return (
+            <div className="rate-matrix-address-scroll">
+                {siteAddress || item.location_name || "—"}
+            </div>
+        );
+    })()}
+</td>
                                         <td>
                                             {item.product_name || "—"}
                                         </td>
@@ -972,13 +1176,15 @@ pagination={
                         <div className="rate-matrix-form-grid">
                             <label className="rate-matrix-form-field">
                                 <span>Client Name *</span>
-                                <select
-                                    required
-                                    value={form.client_id || ""}
-                                    onChange={(event) => {
-                                        const clientId =
-                                            Number(event.target.value) || 0;
 
+                                <SearchableDropdown
+                                    options={clientDropdownOptions}
+                                    value={form.client_id}
+                                    placeholder={
+                                        optionsLoading ? "Loading clients..." : "Select Client"
+                                    }
+                                    required
+                                    onChange={(clientId) => {
                                         setForm((current) => ({
                                             ...current,
                                             client_id: clientId,
@@ -987,173 +1193,108 @@ pagination={
                                             location_id: 0,
                                         }));
                                     }}
-                                >
-                                    <option value="">
-                                        {optionsLoading
-                                            ? "Loading clients..."
-                                            : "Select Client"}
-                                    </option>
-
-                                    {clients.map((client) => (
-                                        <option
-                                            key={client.id}
-                                            value={client.id}
-                                        >
-                                            {getClientName(client)}
-                                        </option>
-                                    ))}
-                                </select>
+                                />
                             </label>
 
                             <label className="rate-matrix-form-field">
                                 <span>Customer Name *</span>
-                                <select
-                                    required
-                                    value={form.customer_id || ""}
+
+                                <SearchableDropdown
+                                    options={customerDropdownOptions}
+                                    value={form.customer_id}
+                                    placeholder={
+                                        !form.client_id
+                                            ? "Select Client First"
+                                            : "Select Customer"
+                                    }
                                     disabled={!form.client_id}
-                                    onChange={(event) => {
+                                    required
+                                    onChange={(customerId) => {
                                         setForm((current) => ({
                                             ...current,
-                                            customer_id:
-                                                Number(event.target.value) ||
-                                                0,
+                                            customer_id: customerId,
                                             site_id: 0,
                                             location_id: 0,
                                         }));
                                     }}
-                                >
-                                    <option value="">
-                                        {!form.client_id
-                                            ? "Select Client First"
-                                            : "Select Customer"}
-                                    </option>
-
-                                    {filteredCustomers.map((customer) => (
-                                        <option
-                                            key={customer.id}
-                                            value={customer.id}
-                                        >
-                                            {getCustomerName(customer)}
-                                        </option>
-                                    ))}
-                                </select>
+                                />
                             </label>
 
                             <label className="rate-matrix-form-field">
                                 <span>Customer Site Name *</span>
-                                <select
-                                    required
-                                    value={form.site_id || ""}
-                                    disabled={!form.customer_id}
-                                    onChange={(event) =>
-                                        handleSiteChange(
-                                            event.target.value
-                                        )
-                                    }
-                                >
-                                    <option value="">
-                                        {!form.customer_id
-                                            ? "Select Customer First"
-                                            : "Select Site"}
-                                    </option>
 
-                                    {filteredSites.map((site) => (
-                                        <option
-                                            key={site.id}
-                                            value={site.id}
-                                        >
-                                            {getSiteName(site)}
-                                        </option>
-                                    ))}
-                                </select>
+                                <SearchableDropdown
+                                    options={siteDropdownOptions}
+                                    value={form.site_id}
+                                    placeholder={
+                                        !form.customer_id
+                                            ? "Select Customer First"
+                                            : "Select Site"
+                                    }
+                                    disabled={!form.customer_id}
+                                    required
+                                    onChange={(siteId) =>
+                                        handleSiteChange(String(siteId))
+                                    }
+                                />
                             </label>
 
                             <label className="rate-matrix-form-field">
-                                <span>Location *</span>
-                                <select
-                                    required
-                                    value={form.location_id || ""}
-                                    onChange={(event) =>
-                                        setField(
-                                            "location_id",
-                                            Number(event.target.value) || 0
-                                        )
+                                <span>Site Address</span>
+                                <textarea
+                                    value={selectedSiteLocationName}
+                                    placeholder={
+                                        !form.site_id
+                                            ? "Select Customer Site First"
+                                            : "Location not available"
                                     }
-                                >
-                                    <option value="">
-                                        Select Location
-                                    </option>
-
-                                    {locations.map((location) => (
-                                        <option
-                                            key={location.id}
-                                            value={location.id}
-                                        >
-                                            {getLocationName(location)}
-                                        </option>
-                                    ))}
-                                </select>
+                                    readOnly
+                                    rows={1}
+                                />
                             </label>
 
                             <label className="rate-matrix-form-field">
                                 <span>Product *</span>
-                                <select
-                                    required
-                                    value={form.product_id || ""}
-                                    onChange={(event) =>
-                                        handleProductChange(
-                                            event.target.value
-                                        )
-                                    }
-                                >
-                                    <option value="">
-                                        Select Product
-                                    </option>
 
-                                    {products.map((product) => (
-                                        <option
-                                            key={product.id}
-                                            value={product.id}
-                                        >
-                                            {product.product_code
-                                                ? `${product.product_code} — ${getProductName(product)}`
-                                                : getProductName(product)}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-
-                            <label className="rate-matrix-form-field">
-                                <span>Product Rate ₹ *</span>
-                                <input
+                                <SearchableDropdown
+                                    options={productDropdownOptions}
+                                    value={form.product_id}
+                                    placeholder="Select Product"
                                     required
-                                    type="number"
-                                    min={0}
-                                    max={9999999999.99}
-                                    step="0.01"
-                                    value={form.rate}
-                                    onChange={(event) =>
-                                        setField(
-                                            "rate",
-                                            event.target.value === ""
-                                                ? 0
-                                                : Number(
-                                                      event.target.value
-                                                  )
-                                        )
+                                    onChange={(productId) =>
+                                        handleProductChange(String(productId))
                                     }
                                 />
-
-                                {selectedProduct && (
-                                    <small>
-                                        Product standard rate: ₹
-                                        {formatRate(
-                                            selectedProduct.standard_rate ??
-                                                0
-                                        )}
-                                    </small>
-                                )}
                             </label>
+
+<label className="rate-matrix-form-field">
+    <span>Product Rate ₹ *</span>
+
+    <input
+        required
+        type="number"
+        min={0}
+        max={9999999999.99}
+        step="0.01"
+        placeholder="Enter Product Rate"
+        value={form.rate === 0 ? "" : form.rate}
+        onChange={(event) =>
+            setField(
+                "rate",
+                event.target.value === ""
+                    ? 0
+                    : Number(event.target.value)
+            )
+        }
+    />
+
+    {selectedProduct && (
+        <small>
+            Product standard rate: ₹
+            {formatRate(selectedProduct.standard_rate ?? 0)}
+        </small>
+    )}
+</label>
                         </div>
                     </fieldset>
 
@@ -1166,8 +1307,8 @@ pagination={
                             {saving
                                 ? "Saving..."
                                 : mode === "create"
-                                  ? "Save Rate Matrix"
-                                  : "Update Rate Matrix"}
+                                    ? "Save Rate Matrix"
+                                    : "Update Rate Matrix"}
                         </button>
 
                         <button

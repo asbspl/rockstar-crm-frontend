@@ -1,3 +1,4 @@
+
 import type { ReactNode } from "react";
 
 interface SummaryCardProps {
@@ -6,19 +7,23 @@ interface SummaryCardProps {
   icon: ReactNode;
   iconBg?: string;
   helper?: string;
+  onClick: () => void;
 }
 
 function SummaryCard({
   title,
   value,
   icon,
+  onClick,
 }: SummaryCardProps) {
   const isZero = value === 0;
 
   return (
-    <article
+    <button
+      type="button"
       className={`summary-card ${isZero ? "summary-card--zero" : ""}`}
-      aria-label={`${title} summary`}
+      aria-label={`Open ${title}`}
+      onClick={onClick}
     >
       <span className="summary-card__icon" aria-hidden="true">
         {icon}
@@ -26,11 +31,12 @@ function SummaryCard({
 
       <div className="summary-card__content">
         <p className="summary-card__label">{title}</p>
+
         <div className="summary-card__value">
           {new Intl.NumberFormat().format(value)}
         </div>
       </div>
-    </article>
+    </button>
   );
 }
 

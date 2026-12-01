@@ -165,3 +165,65 @@
         padding: 13px;
     }
 }
+
+/* Location - Auto populated address */
+.rate-matrix-form-field textarea {
+    width: 100%;
+    min-height: 30px;
+    padding: 11px 13px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background-color: #f8fafc;
+    color: #334155;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.6;
+    resize: vertical;
+    outline: none;
+    box-sizing: border-box;
+    cursor: default;
+}
+
+.rate-matrix-form-field textarea:focus {
+    border-color: #94a3b8;
+    box-shadow: none;
+    outline: none;
+}
+
+.rate-matrix-form-field textarea::placeholder {
+    color: #94a3b8;
+    font-size: 13px;
+}
+
+.rate-matrix-form-field textarea[readonly] {
+    background-color: #15223d;
+    color: #ffffff;
+    cursor: not-allowed;
+}
+
+.rate-matrix-address-scroll {
+    max-height: 65px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 150px;
+    max-width: 220px;
+    padding-right: 3px;
+    scrollbar-width: thin;
+        scrollbar-color: #94a3b8 #8e9eaf00;
+}
+
+.rate-matrix-address-scroll::-webkit-scrollbar {
+    width: 4px;
+}
+
+.rate-matrix-address-scroll::-webkit-scrollbar-track {
+    background: #f1f5f9;
+    border-radius: 10px;
+}
+
+.rate-matrix-address-scroll::-webkit-scrollbar-thumb {
+    background: #94a3b8;
+    border-radius: 10px;
+}
