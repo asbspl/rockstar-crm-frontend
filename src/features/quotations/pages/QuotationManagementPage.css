@@ -1031,3 +1031,13 @@
 .quotation-location-link i {
     font-size: 15px;
 }
+
+.quotation-form__comment {
+    grid-column: auto;
+}
+
+.quotation-form__comment textarea {
+    width: 100%;
+    min-height: 42px;
+    resize: vertical;
+}

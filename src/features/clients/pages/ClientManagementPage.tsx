@@ -74,6 +74,10 @@ const emptyForm: ClientInput = {
     dealer_registration_document: null,
     visiting_card_front: null,
     visiting_card_back: null,
+    udyam_certificate: null,
+    client_photo: null,
+    shop_act_license: null,
+    electricity_bill: null,
 };
 
 function getDocumentUrl(path?: string | null) {
@@ -164,6 +168,9 @@ export default function ClientManagementPage() {
     const [limit, setLimit] = useState(10);
     const [total, setTotal] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
+
+    const [locationPopupOpen, setLocationPopupOpen] = useState(false);
+    const [locationPopupMessage, setLocationPopupMessage] = useState("");
 
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -399,6 +406,10 @@ export default function ClientManagementPage() {
                 dealer_registration_document: null,
                 visiting_card_front: null,
                 visiting_card_back: null,
+                udyam_certificate: null,
+                client_photo: null,
+                shop_act_license: null,
+                electricity_bill: null,
             });
 
 
@@ -408,47 +419,68 @@ export default function ClientManagementPage() {
         }
     }
 
-    function captureGps() {
-        setError("");
-        setNotice("");
+function captureGps() {
+    setError("");
+    setNotice("");
 
-        if (!navigator.geolocation) {
-            setError("GPS is not supported by this browser.");
-            return;
-        }
-
-        setCapturingLocation(true);
-
-        navigator.geolocation.getCurrentPosition(
-            (position) => {
-                const latitude = position.coords.latitude;
-                const longitude = position.coords.longitude;
-
-                setForm((current) => ({
-                    ...current,
-                    location_mode: "gps",
-                    location_latitude: latitude,
-                    location_longitude: longitude,
-                    location_map_url:
-                        `https://www.google.com/maps?q=${latitude},${longitude}`,
-                }));
-
-                setNotice("Current location captured successfully!");
-                setCapturingLocation(false);
-            },
-            () => {
-                setError(
-                    "Unable to capture location. Allow location access and try again."
-                );
-                setCapturingLocation(false);
-            },
-            {
-                enableHighAccuracy: true,
-                timeout: 15000,
-                maximumAge: 0,
-            }
+    if (!navigator.geolocation) {
+        setLocationPopupMessage(
+            "Your browser does not support location access."
         );
+        setLocationPopupOpen(true);
+        return;
     }
+
+    setCapturingLocation(true);
+
+    navigator.geolocation.getCurrentPosition(
+        (position) => {
+            const latitude = position.coords.latitude;
+            const longitude = position.coords.longitude;
+
+            setForm((current) => ({
+                ...current,
+                location_mode: "gps",
+                location_latitude: latitude,
+                location_longitude: longitude,
+                location_map_url:
+                    `https://www.google.com/maps?q=${latitude},${longitude}`,
+            }));
+
+            setNotice("Current location captured successfully!");
+            setCapturingLocation(false);
+            setLocationPopupOpen(false);
+        },
+        (error) => {
+            setCapturingLocation(false);
+
+            if (error.code === error.PERMISSION_DENIED) {
+                setLocationPopupMessage(
+                    "Location permission is blocked. Please allow location access from your browser settings and try again."
+                );
+            } else if (error.code === error.POSITION_UNAVAILABLE) {
+                setLocationPopupMessage(
+                    "Your device location is currently unavailable. Please turn ON your device location and try again."
+                );
+            } else if (error.code === error.TIMEOUT) {
+                setLocationPopupMessage(
+                    "Location request timed out. Please turn ON location and try again."
+                );
+            } else {
+                setLocationPopupMessage(
+                    "Unable to get your location. Please allow location access and try again."
+                );
+            }
+
+            setLocationPopupOpen(true);
+        },
+        {
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 0,
+        }
+    );
+}
 
     function openGoogleMaps() {
         const url =
@@ -505,7 +537,7 @@ export default function ClientManagementPage() {
             return;
         }
 
-        if (!/^[A-Z0-9]{15}$/i.test(form.client_gstin)) {
+        if (!/^[A-Z0-9]{15}$/i.test(form.client_gstin.trim())) {
             setError("Enter a valid 15-character GSTIN.");
             return;
         }
@@ -533,57 +565,52 @@ export default function ClientManagementPage() {
             | "gst_document"
             | "pan_document"
             | "aadhaar_document"
-            | "dealer_registration_document"
             | "visiting_card_front"
-            | "visiting_card_back";
-
+            | "udyam_certificate"
+            | "shop_act_license";
             existingPath:
             | "gst_document_path"
             | "pan_document_path"
             | "aadhaar_document_path"
-            | "dealer_registration_document_path"
             | "visiting_card_front"
-            | "visiting_card_back";
-
+            | "udyam_certificate_path"
+            | "shop_act_license_path";
             label: string;
         }> = [
                 {
                     key: "gst_document",
                     existingPath: "gst_document_path",
-                    label: "GST document",
+                    label: "GST Document",
                 },
                 {
                     key: "pan_document",
                     existingPath: "pan_document_path",
-                    label: "PAN card",
+                    label: "PAN Card",
                 },
                 {
                     key: "aadhaar_document",
                     existingPath: "aadhaar_document_path",
-                    label: "Aadhaar card",
-                },
-                {
-                    key: "dealer_registration_document",
-                    existingPath: "dealer_registration_document_path",
-                    label: "dealer registration document",
+                    label: "Aadhaar Card",
                 },
                 {
                     key: "visiting_card_front",
                     existingPath: "visiting_card_front",
-                    label: "visiting card front",
+                    label: "Visiting Card Front",
                 },
                 {
-                    key: "visiting_card_back",
-                    existingPath: "visiting_card_back",
-                    label: "visiting card back",
+                    key: "udyam_certificate",
+                    existingPath: "udyam_certificate_path",
+                    label: "Udyam Certificate",
+                },
+                {
+                    key: "shop_act_license",
+                    existingPath: "shop_act_license_path",
+                    label: "Shop Act Licence",
                 },
             ];
 
         for (const file of requiredFiles) {
-            if (
-                mode === "create" &&
-                !form[file.key]
-            ) {
+            if (mode === "create" && !form[file.key]) {
                 setError(`Please upload the ${file.label}.`);
                 return;
             }
@@ -644,12 +671,12 @@ export default function ClientManagementPage() {
 
         const client = clientToChangeStatus;
 
-const nextStatus: ClientStatus =
-    client.client_status === "Active"
-        ? "Hold"
-        : client.client_status === "Hold"
-            ? "Inactive"
-            : "Active";
+        const nextStatus: ClientStatus =
+            client.client_status === "Active"
+                ? "Hold"
+                : client.client_status === "Hold"
+                    ? "Inactive"
+                    : "Active";
 
         setUpdatingStatusId(client.id);
         setError("");
@@ -704,6 +731,7 @@ const nextStatus: ClientStatus =
             {notice}
         </div>
     ) : null;
+
 
     return (
         <ManagementLayout
@@ -816,9 +844,44 @@ const nextStatus: ClientStatus =
                         </div>
                     </>
                 ) : null
+
             }
         >
+            {locationPopupOpen && (
+                <div className="location-popup-overlay">
+                    <div className="location-popup">
+                        <div className="location-popup-icon">📍</div>
+
+                        <h3>Enable Location</h3>
+
+                        <p>{locationPopupMessage}</p>
+
+                        <div className="location-popup-actions">
+                            <button
+                                type="button"
+                                className="client-secondary-button"
+                                onClick={() => setLocationPopupOpen(false)}
+                            >
+                                Cancel
+                            </button>
+
+                            <button
+                                type="button"
+                                className="client-primary-button"
+                                onClick={() => {
+                                    setLocationPopupOpen(false);
+                                    captureGps();
+                                }}
+                            >
+                                Try Again
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {mode === null ? (
+
                 <div className="client-table-wrapper">
                     <table className="client-table">
                         <thead>
@@ -957,15 +1020,15 @@ const nextStatus: ClientStatus =
                                     }
                                 />
                             </label>
-                            <label className="client-form-field">
+                            {/* <label className="client-form-field">
                                 <span>Client Code</span>
-<input
-  type="text"
-  value={form.client_code}
-  placeholder="Client Code"
-  readOnly
-/>
-                            </label>
+                                <input
+                                    type="text"
+                                    value={form.client_code}
+                                    placeholder="Client Code"
+                                    readOnly
+                                />
+                            </label> */}
 
                             <label className="client-form-field">
                                 <span>Client Phone No *</span>
@@ -993,6 +1056,16 @@ const nextStatus: ClientStatus =
                                     value={form.client_email}
                                     onChange={(e) =>
                                         setField("client_email", e.target.value)
+                                    }
+                                />
+                            </label>
+                            <label className="client-form-field">
+                                <span>Contact Person *</span>
+                                <input
+                                    required
+                                    value={form.contact_person}
+                                    onChange={(e) =>
+                                        setField("contact_person", e.target.value)
                                     }
                                 />
                             </label>
@@ -1094,16 +1167,7 @@ const nextStatus: ClientStatus =
                                 />
                             </label>
 
-                            <label className="client-form-field">
-                                <span>Contact Person *</span>
-                                <input
-                                    required
-                                    value={form.contact_person}
-                                    onChange={(e) =>
-                                        setField("contact_person", e.target.value)
-                                    }
-                                />
-                            </label>
+
 
                             <label className="client-form-field">
                                 <span>Client Status *</span>
@@ -1524,9 +1588,9 @@ const nextStatus: ClientStatus =
                                 />
                             </label>
                             <label className="client-form-field">
-                                <span>Dealer Registration Number *</span>
+                                <span>Dealer Registration Number</span>
                                 <input
-                                    required
+
                                     value={form.dealer_registration_number}
                                     onChange={(e) =>
                                         setField(
@@ -1555,10 +1619,7 @@ const nextStatus: ClientStatus =
                                         !existing?.gst_document_path
                                     }
                                     onChange={(e) =>
-                                        setField(
-                                            "gst_document",
-                                            e.target.files?.[0] ?? null
-                                        )
+                                        setField("gst_document", e.target.files?.[0] ?? null)
                                     }
                                 />
                             </label>
@@ -1624,7 +1685,7 @@ const nextStatus: ClientStatus =
 
 
                             <label className="client-form-field">
-                                <span>Upload Dealer Registration *</span>
+                                <span>Upload Dealer Registration</span>
                                 {existing?.dealer_registration_document_path && (
                                     <a
                                         href={getDocumentUrl(
@@ -1639,10 +1700,7 @@ const nextStatus: ClientStatus =
                                 <input
                                     type="file"
                                     accept=".pdf,.jpg,.jpeg,.png,.webp"
-                                    required={
-                                        mode === "create" ||
-                                        !existing?.dealer_registration_document_path
-                                    }
+
                                     onChange={(e) =>
                                         setField(
                                             "dealer_registration_document",
@@ -1686,7 +1744,7 @@ const nextStatus: ClientStatus =
 
 
                             <label className="client-form-field">
-                                <span>Visiting Card back *</span>
+                                <span>Visiting Card back</span>
 
                                 {existing?.visiting_card_back && (
                                     <a
@@ -1701,13 +1759,116 @@ const nextStatus: ClientStatus =
                                 <input
                                     type="file"
                                     accept="image/*"
-                                    required={
-                                        mode === "create" ||
-                                        !existing?.visiting_card_back
-                                    }
                                     onChange={(e) =>
                                         setField(
                                             "visiting_card_back",
+                                            e.target.files?.[0] ?? null
+                                        )
+                                    }
+                                />
+                            </label>
+                            <label className="client-form-field">
+                                <span>Upload Udyam Certificate *</span>
+
+                                {existing?.udyam_certificate_path && (
+                                    <a
+                                        href={getDocumentUrl(existing.udyam_certificate_path)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        View existing Udyam Certificate
+                                    </a>
+                                )}
+
+                                <input
+                                    type="file"
+                                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                                    required={
+                                        mode === "create" ||
+                                        !existing?.udyam_certificate_path
+                                    }
+                                    onChange={(e) =>
+                                        setField(
+                                            "udyam_certificate",
+                                            e.target.files?.[0] ?? null
+                                        )
+                                    }
+                                />
+                            </label>
+
+                            <label className="client-form-field">
+                                <span>Upload Client Photo</span>
+
+                                {existing?.client_photo_path && (
+                                    <a
+                                        href={getDocumentUrl(existing.client_photo_path)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        View existing Client Photo
+                                    </a>
+                                )}
+
+                                <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    onChange={(e) =>
+                                        setField(
+                                            "client_photo",
+                                            e.target.files?.[0] ?? null
+                                        )
+                                    }
+                                />
+                            </label>
+
+                            <label className="client-form-field">
+                                <span>Upload Shop Act Licence *</span>
+
+                                {existing?.shop_act_license_path && (
+                                    <a
+                                        href={getDocumentUrl(existing.shop_act_license_path)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        View existing Shop Act Licence
+                                    </a>
+                                )}
+
+                                <input
+                                    type="file"
+                                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                                    required={
+                                        mode === "create" ||
+                                        !existing?.shop_act_license_path
+                                    }
+                                    onChange={(e) =>
+                                        setField(
+                                            "shop_act_license",
+                                            e.target.files?.[0] ?? null
+                                        )
+                                    }
+                                />
+                            </label>
+
+                            <label className="client-form-field">
+                                <span>Upload Electricity Bill</span>
+
+                                {existing?.electricity_bill_path && (
+                                    <a
+                                        href={getDocumentUrl(existing.electricity_bill_path)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        View existing Electricity Bill
+                                    </a>
+                                )}
+
+                                <input
+                                    type="file"
+                                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                                    onChange={(e) =>
+                                        setField(
+                                            "electricity_bill",
                                             e.target.files?.[0] ?? null
                                         )
                                     }

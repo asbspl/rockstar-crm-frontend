@@ -799,27 +799,27 @@ export default function ProductManagementPage() {
                                 />
                             </label>
 
-                            <label className="product-form-field">
-                                <span>Standard Rate ₹ *</span>
-                                <input
-                                    required
-                                    type="number"
-                                    min={0}
-                                    max={9999999999.99}
-                                    step="0.01"
-                                    value={form.standard_rate}
-                                    onChange={(event) =>
-                                        setField(
-                                            "standard_rate",
-                                            event.target.value === ""
-                                                ? 0
-                                                : Number(
-                                                      event.target.value
-                                                  )
-                                        )
-                                    }
-                                />
-                            </label>
+<label className="product-form-field">
+    <span>Standard Rate ₹ *</span>
+    <input
+        required
+        type="number"
+        min={0}
+        max={9999999999}
+        step="1"
+        placeholder="Enter Standard Rate"
+        value={form.standard_rate === 0 ? "" : form.standard_rate}
+        onChange={(event) =>
+            setField(
+                "standard_rate",
+                event.target.value === ""
+                    ? 0
+                    : Math.floor(Number(event.target.value))
+            )
+        }
+        onWheel={(event) => event.currentTarget.blur()}
+    />
+</label>
 
                             <label className="product-form-field">
                                 <span>Product Image *</span>

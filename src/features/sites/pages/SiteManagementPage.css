@@ -251,3 +251,49 @@
     color: var(--text-muted, #64748b);
     font-size: 13px;
 }
+
+
+.site-customer-select {
+    position: relative;
+    width: 100%;
+}
+
+.site-customer-select input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.site-customer-options {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    max-height: 220px;
+    overflow-y: auto;
+    background: #fff;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    z-index: 100;
+}
+
+.site-customer-options button {
+    display: block;
+    width: 100%;
+    padding: 10px 12px;
+    text-align: left;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    color: #1f2937;
+}
+
+.site-customer-options button:hover {
+    background: #f3f4f6;
+}
+
+.site-customer-options span {
+    display: block;
+    padding: 12px;
+    color: #6b7280;
+}

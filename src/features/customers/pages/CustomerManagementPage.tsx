@@ -963,22 +963,12 @@ export default function CustomerManagementPage() {
                 {
                     key: "visiting_card_front",
                     pathKey: "visiting_card_front",
-                    label: "Visiting card front",
-                },
-                {
-                    key: "visiting_card_back",
-                    pathKey: "visiting_card_back",
-                    label: "Visiting card back",
+                    label: "Visiting Card Front",
                 },
                 {
                     key: "shop_front",
                     pathKey: "shop_front",
-                    label: "Shop front image",
-                },
-                {
-                    key: "shop_back",
-                    pathKey: "shop_back",
-                    label: "Shop back image",
+                    label: "Form Photo",
                 },
             ];
 
@@ -1974,11 +1964,7 @@ export default function CustomerManagementPage() {
                                     },
                                     {
                                         key: "shop_front",
-                                        label: "Shop Front Image",
-                                    },
-                                    {
-                                        key: "shop_back",
-                                        label: "Shop Back Image",
+                                        label: "Form Photo",
                                     },
                                 ] as {
                                     key: CustomerDocumentKey;
@@ -1998,7 +1984,10 @@ export default function CustomerManagementPage() {
                                         className="customer-form-field"
                                         key={key}
                                     >
-                                        <span>{label} *</span>
+                                        <span>
+                                            {label}
+                                            {(key === "visiting_card_front" || key === "shop_front") && " *"}
+                                        </span>
 
                                         {fileUrl && (
                                             <div className="customer-existing-file">
@@ -2020,8 +2009,8 @@ export default function CustomerManagementPage() {
                                             type="file"
                                             accept="image/*,.pdf"
                                             required={
-                                                mode === "create" ||
-                                                !existingPath
+                                                (key === "visiting_card_front" || key === "shop_front") &&
+                                                (mode === "create" || !existingPath)
                                             }
                                             onChange={(event) =>
                                                 setField(

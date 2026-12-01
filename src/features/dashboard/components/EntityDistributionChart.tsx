@@ -9,12 +9,12 @@ import {
 import type { DashboardSummary } from "../types/dashboard.types";
 
 const ENTITY_COLORS = [
-  "#2B62D6", // Customers - Royal Blue
-  "#2F5B9E", // Drivers - Steel Blue
-  "#6885AB", // Clients - Slate Blue
-  "#616F89", // Contractors - Muted Slate
-  "#434C78", // Employees - Deep Indigo
-  "#323A66", // Companies - Dark Navy
+  "#4F8CC9", // Customers - Blue
+  "#E6A23C", // Drivers - Amber
+  "#5276B8", // Clients - Royal Blue
+  "#47A69A", // Contractors - Teal
+  "#8B79C6", // Employees - Purple
+  "#526477", // Companies - Slate
 ];
 
 const formatTooltipValue = (
