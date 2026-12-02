@@ -1,0 +1,59 @@
+package com.rockstar.crm;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "FieldTracking")
+public class FieldTrackingPlugin extends Plugin {
+    @PluginMethod
+    public void start(PluginCall call) {
+        Integer sessionId = call.getInt("sessionId");
+        String apiBaseUrl = call.getString("apiBaseUrl");
+        String accessToken = call.getString("accessToken");
+        if (sessionId == null || apiBaseUrl == null || accessToken == null) {
+            call.reject("sessionId, apiBaseUrl, and accessToken are required.");
+            return;
+        }
+
+        Intent intent = new Intent(getContext(), FieldTrackingService.class);
+        intent.putExtra("session_id", sessionId);
+        intent.putExtra("api_base_url", apiBaseUrl);
+        intent.putExtra("access_token", accessToken);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getContext().startForegroundService(intent);
+        } else {
+            getContext().startService(intent);
+        }
+
+        JSObject result = new JSObject();
+        result.put("started", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        getContext().stopService(new Intent(getContext(), FieldTrackingService.class));
+        JSObject result = new JSObject();
+        result.put("stopped", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        Intent intent = new Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:" + getContext().getPackageName())
+        );
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+        call.resolve();
+    }
+}

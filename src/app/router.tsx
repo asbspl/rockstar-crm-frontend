@@ -29,6 +29,7 @@ import QuotationManagementPage from "../features/quotations/pages/QuotationManag
 import OrderManagementPage from "../features/orders/pages/OrderManagementPage";
 import UserActivityPage from "../features/admin/pages/UserActivityPage";
 import CrmBlueprintPage from "../features/blueprint/pages/CrmBlueprintPage";
+import FieldTrackingPage from "../features/field-tracking/pages/FieldTrackingPage";
 import { getRouteReadPermissions } from "../config/permissions";
 
 
@@ -85,6 +86,16 @@ const router = createBrowserRouter([
         requiredPermissions={getRouteReadPermissions("/crm-blueprint")}
       >
         <CrmBlueprintPage />
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/field-tracking",
+    element: (
+      <ProtectedRoute
+        requiredPermissions={getRouteReadPermissions("/field-tracking")}
+      >
+        <FieldTrackingPage />
       </ProtectedRoute>
     ),
   },

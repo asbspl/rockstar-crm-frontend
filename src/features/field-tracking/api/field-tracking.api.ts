@@ -1,0 +1,213 @@
+import apiClient from "../../../api/client";
+
+export interface TrackingSession {
+  id: number;
+  employee_id: number;
+  started_at: string;
+  expires_at: string;
+  ended_at: string | null;
+  status: "active" | "stopped" | "expired";
+  stop_reason: string | null;
+}
+
+export interface FieldLead {
+  id: number;
+  employee_id: number;
+  employee_name?: string;
+  lead_name: string;
+  short_name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  latitude: number;
+  longitude: number;
+  gps_accuracy_meters: number;
+  submitted_at: string;
+  shop_photo_path: string;
+  status: "follow_up" | "converted" | "not_converted" | "lost";
+}
+
+export interface LiveEmployee {
+  session_id: number;
+  employee_id: number;
+  employee_name: string;
+  employee_code: string;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy_meters: number | null;
+  captured_at: string | null;
+  status: string;
+  stops: Array<{ latitude: number; longitude: number; started_at: string; ended_at: string | null; duration_seconds: number }>;
+}
+
+export interface TrackingEmployee {
+  employee_id: number;
+  employee_name: string;
+  employee_code: string;
+}
+
+interface ApiResponse<T> {
+  success: boolean;
+  message: string;
+  data: T;
+}
+
+export async function getTrackingStatus() {
+  const response = await apiClient.get<ApiResponse<{ employee: unknown; session: TrackingSession | null }>>(
+    "/api/field-tracking/status"
+  );
+  return response.data.data;
+}
+
+export async function startTracking() {
+  const response = await apiClient.post<ApiResponse<{ session: TrackingSession }>>(
+    "/api/field-tracking/sessions/start"
+  );
+  return response.data.data.session;
+}
+
+export async function stopTracking(sessionId: number) {
+  const response = await apiClient.post<ApiResponse<TrackingSession>>(
+    `/api/field-tracking/sessions/${sessionId}/stop`
+  );
+  return response.data.data;
+}
+
+export async function uploadGpsPoint(payload: Record<string, unknown>) {
+  const response = await apiClient.post<ApiResponse<unknown>>(
+    "/api/field-tracking/points",
+    payload
+  );
+  return response.data.data;
+}
+
+export async function getTrackingHistory(params?: { start_date?: string; end_date?: string }) {
+  const response = await apiClient.get<ApiResponse<{ sessions: TrackingSession[] }>>(
+    "/api/field-tracking/history",
+    { params }
+  );
+  return response.data.data.sessions;
+}
+
+export async function getRoute(sessionId: number) {
+  const response = await apiClient.get<ApiResponse<unknown[]>>(
+    `/api/field-tracking/routes/${sessionId}`
+  );
+  return response.data.data;
+}
+
+export async function getStops(sessionId: number) {
+  const response = await apiClient.get<ApiResponse<unknown[]>>(
+    "/api/field-tracking/stops",
+    { params: { session_id: sessionId } }
+  );
+  return response.data.data;
+}
+
+export async function getAdminLive(employeeIds?: number[]) {
+  const response = await apiClient.get<ApiResponse<LiveEmployee[]>>(
+    "/api/field-tracking/admin/live",
+    { params: employeeIds?.length ? { employee_ids: employeeIds.join(",") } : undefined }
+  );
+  return response.data.data;
+}
+
+export async function getAdminActiveStatus() {
+  const response = await apiClient.get<
+    ApiResponse<{ has_active_tracking: boolean }>
+  >("/api/field-tracking/admin/active-status");
+
+  return response.data.data.has_active_tracking;
+}
+
+export async function getAdminEmployees() {
+  const response = await apiClient.get<ApiResponse<TrackingEmployee[]>>(
+    "/api/field-tracking/admin/employees"
+  );
+  return response.data.data;
+}
+
+export async function getAdminHistory(params?: { employee_id?: number; start_date?: string; end_date?: string }) {
+  const response = await apiClient.get<ApiResponse<unknown[]>>(
+    "/api/field-tracking/admin/history",
+    { params }
+  );
+  return response.data.data;
+}
+
+export async function createFieldLead(
+  payload: Record<string, unknown>
+) {
+  const response = await apiClient.post<ApiResponse<FieldLead>>(
+    "/api/field-tracking/leads",
+    payload
+  );
+  return response.data.data;
+}
+
+export async function uploadFieldLeadPhoto(
+  file: File,
+  onUploadProgress: (progress: number) => void
+) {
+  const form = new FormData();
+  form.append("shop_photo", file);
+  const response = await apiClient.post<ApiResponse<{ upload_id: string }>>(
+    "/api/field-tracking/leads/photo",
+    form,
+    {
+      onUploadProgress: (event) => {
+        if (event.total) onUploadProgress(Math.round((event.loaded * 100) / event.total));
+      },
+    }
+  );
+  return response.data.data;
+}
+
+export async function discardFieldLeadPhoto(uploadId: string) {
+  await apiClient.delete(`/api/field-tracking/leads/photo/${encodeURIComponent(uploadId)}`);
+}
+
+export async function getFieldLeadPhoto(leadId: number) {
+  const response = await apiClient.get<Blob>(
+    `/api/field-tracking/leads/${leadId}/photo`,
+    { responseType: "blob" }
+  );
+  return response.data;
+}
+
+export async function getFieldLeads(params?: { employee_id?: number; start_date?: string; end_date?: string }) {
+  const response = await apiClient.get<ApiResponse<FieldLead[]>>(
+    "/api/field-tracking/leads",
+    { params }
+  );
+  return response.data.data;
+}
+
+export async function updateLeadStatus(leadId: number, status: string) {
+  const response = await apiClient.patch<ApiResponse<FieldLead>>(
+    `/api/field-tracking/leads/${leadId}/status`,
+    { status }
+  );
+  return response.data.data;
+}
+
+export function getReportDownloadUrl(params?: { employee_id?: number; start_date?: string; end_date?: string }) {
+  const search = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) search.set(key, String(value));
+  });
+  return `${apiClient.defaults.baseURL || ""}/api/field-tracking/reports/export.csv${search.size ? `?${search}` : ""}`;
+}
+
+export async function downloadTrackingReport(params?: { employee_id?: number; start_date?: string; end_date?: string }) {
+  const response = await apiClient.get("/api/field-tracking/reports/export.csv", {
+    params,
+    responseType: "blob",
+  });
+  const url = window.URL.createObjectURL(response.data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "field-tracking-report.csv";
+  link.click();
+  window.URL.revokeObjectURL(url);
+}

@@ -43,6 +43,12 @@ const navigation: NavigationItem[] = [
   type: "link",
 },
   {
+    label: "Field Tracking",
+    path: "/field-tracking",
+    icon: "bi-geo-alt-fill",
+    type: "link",
+  },
+  {
     label: "Settings",
     icon: "bi-sliders",
     type: "menu",
@@ -325,12 +331,17 @@ function MainLayout() {
               const requiredPermissions =
                 getRouteReadPermissions(item.path);
 
-              if (
-                requiredPermissions.length === 0 ||
-                !requiredPermissions.every(hasPermission)
-              ) {
-                return null;
-              }
+             const hasRequiredPermission =
+  item.path === "/field-tracking"
+    ? requiredPermissions.some(hasPermission)
+    : requiredPermissions.every(hasPermission);
+
+if (
+  requiredPermissions.length === 0 ||
+  !hasRequiredPermission
+) {
+  return null;
+}
 
               return (
                 <NavLink

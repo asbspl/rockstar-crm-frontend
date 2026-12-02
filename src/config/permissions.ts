@@ -3,6 +3,7 @@ export type ModuleAction = "read" | "create" | "update" | "delete";
 
 const routeModules: Record<string, string> = {
   "/dashboard": "dashboard",
+  "/field-tracking": "field_tracking",
   "/crm-blueprint": "crm_blueprint",
   "/settings/companies": "company",
   "/settings/employees": "employees",
@@ -47,6 +48,9 @@ export function getModulePermission(
 
 export function getRouteReadPermissions(pathname: string): Permission[] {
   const path = normalizePath(pathname);
+  if (path === "/field-tracking" || path.startsWith("/field-tracking/")) {
+    return ["live_tracking.view", "live_tracking.view_all"];
+  }
   if (path === "/admin/access" || path.startsWith("/admin/access/")) {
     return ["users.read", "permissions.read"];
   }
