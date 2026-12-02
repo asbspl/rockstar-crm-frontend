@@ -41,7 +41,6 @@ function UserManagementPage() {
     "users.suspend",
     "users.deactivate",
   ]);
-
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -147,6 +146,7 @@ function UserManagementPage() {
     } finally {
       setUpdatingUserId(null);
     }
+
   }
 
   async function openRoleEditor(user: AdminUser) {

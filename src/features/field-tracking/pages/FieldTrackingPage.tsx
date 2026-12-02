@@ -34,6 +34,7 @@ import {
 import "./field-tracking.css";
 
 type Point = { latitude: number; longitude: number; captured_at: string; accuracy_meters?: number };
+type RetailType = "dealer" | "shop" | "";
 
 const routeColors = ["#2563eb", "#dc2626", "#059669", "#7c3aed", "#ea580c", "#0891b2"];
 
@@ -58,6 +59,12 @@ function formatDuration(seconds: number) {
   return `${hours}h ${minutes}m`;
 }
 
+function getLeadTitle(lead: FieldLead) {
+  if (lead.lead_type === "project") return lead.site_name || lead.lead_name;
+  if (lead.retail_type === "dealer") return lead.dealer_name || lead.lead_name;
+  return lead.shop_name || lead.lead_name;
+}
+
 export default function FieldTrackingPage() {
   const { hasPermission, hasAnyPermission } = useAuthContext();
   const canAdminView = hasPermission("live_tracking.view_all");
@@ -78,13 +85,23 @@ export default function FieldTrackingPage() {
   const [routePoints, setRoutePoints] = useState<Point[]>([]);
   const [stopMarkers, setStopMarkers] = useState<any[]>([]);
   const [leadFormOpen, setLeadFormOpen] = useState(false);
-  const [leadName, setLeadName] = useState("");
+  const [leadFormStep, setLeadFormStep] = useState<"type" | "details">("type");
   const [shortName, setShortName] = useState("");
   const [contactPerson, setContactPerson] = useState("");
   const [phone, setPhone] = useState("");
   const [leadAddress, setLeadAddress] = useState("");
+  const [leadType, setLeadType] = useState<"retail" | "project">("retail");
+  const [retailType, setRetailType] = useState<RetailType>("");
+  const [shopName, setShopName] = useState("");
+  const [dealerName, setDealerName] = useState("");
+  const [dealerCapacity, setDealerCapacity] = useState("");
+  const [groupName, setGroupName] = useState("");
+  const [currentBrand, setCurrentBrand] = useState("");
+  const [currentBrandRate, setCurrentBrandRate] = useState("");
+  const [siteName, setSiteName] = useState("");
+  const [projectDesignation, setProjectDesignation] = useState("");
   const [shopPhoto, setShopPhoto] = useState<File | null>(null);
-  const [leadAccuracy, setLeadAccuracy] = useState<number | null>(null);
+  const [photoValidationError, setPhotoValidationError] = useState(false);
   const [shopPhotoPreview, setShopPhotoPreview] = useState("");
   const [uploadProgress, setUploadProgress] = useState(0);
   const [photoUploadId, setPhotoUploadId] = useState<string | null>(null);
@@ -129,7 +146,7 @@ export default function FieldTrackingPage() {
   }, []);
 
   useEffect(() => {
-    if (!selectedLead) {
+    if (!selectedLead || !selectedLead.shop_photo_path) {
       setLeadPhotoUrl("");
       return;
     }
@@ -273,11 +290,6 @@ useEffect(() => {
     }).then(setHistory).catch(() => setHistory([]));
   }, [canAdminView, selectedDate, selectedEmployeeIds]);
 
-  const remainingSeconds = useMemo(() => {
-    if (!session?.expires_at) return 0;
-    return Math.max(0, Math.floor((new Date(session.expires_at).getTime() - Date.now()) / 1000));
-  }, [session]);
-
   const captureAndUpload = () => {
     if (!session || session.status !== "active") return;
     navigator.geolocation.getCurrentPosition(
@@ -370,6 +382,7 @@ useEffect(() => {
 
   const openLeadForm = () => {
     setError("");
+    setPhotoValidationError(false);
     if (!navigator.geolocation) {
       setError("GPS is not available.");
       return;
@@ -377,7 +390,7 @@ useEffect(() => {
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setCurrent(position);
-        setLeadAccuracy(position.coords.accuracy);
+        setLeadFormStep("type");
         setLeadFormOpen(true);
       },
       (reason) => setError(reason.message || "GPS permission is required."),
@@ -385,10 +398,61 @@ useEffect(() => {
     );
   };
 
+  const resetLeadTypeFields = () => {
+    cameraRequestIdRef.current += 1;
+    cameraRequestActiveRef.current = false;
+    setCameraRequesting(false);
+    cameraStream?.getTracks().forEach((track) => track.stop());
+    setCameraStream(null);
+
+    const pendingPhotoId = photoUploadId || previousPhotoUploadIdRef.current;
+    if (pendingPhotoId) {
+      discardFieldLeadPhoto(pendingPhotoId).catch((reason) => {
+        setError(reason?.response?.data?.message || "The unused photo upload could not be discarded.");
+      });
+    }
+    previousPhotoUploadIdRef.current = null;
+    setPhotoUploadId(null);
+    setPhotoUploadState("empty");
+    setShopPhoto(null);
+    setShopPhotoPreview("");
+    setPhotoValidationError(false);
+    setCameraPermissionDenied(false);
+    setUploadProgress(0);
+    setShortName("");
+    setDealerName("");
+    setShopName("");
+    setContactPerson("");
+    setPhone("");
+    setLeadAddress("");
+    setProjectDesignation("");
+    setGroupName("");
+    setCurrentBrand("");
+    setCurrentBrandRate("");
+    setDealerCapacity("");
+    setSiteName("");
+  };
+
+  const handleMainLeadTypeChange = (nextType: "retail" | "project") => {
+    if (nextType === leadType) return;
+    resetLeadTypeFields();
+    setRetailType("");
+    setLeadType(nextType);
+    if (nextType === "project") setLeadFormStep("details");
+  };
+
+  const handleRetailTypeChange = (nextType: RetailType) => {
+    if (nextType === retailType) return;
+    resetLeadTypeFields();
+    setRetailType(nextType);
+    if (nextType) setLeadFormStep("details");
+  };
+
   const uploadCapturedPhoto = async (file: File, previousUploadId: string | null) => {
     setShopPhoto(file);
     setPhotoUploadId(null);
     setPhotoUploadState("uploading");
+    setPhotoValidationError(false);
     setUploadProgress(0);
     try {
       const uploaded = await uploadFieldLeadPhoto(file, setUploadProgress);
@@ -477,8 +541,8 @@ useEffect(() => {
       setPhotoUploadState("empty");
       if (denied) {
         setError(Capacitor.isNativePlatform()
-          ? "Camera permission was denied. Allow Camera in Android app settings, then click Capture Shop/Site Photo to try again."
-          : "Camera permission was denied. Allow camera access for this site in your browser settings, then click Capture Shop/Site Photo to try again.");
+          ? "Camera permission was denied. Allow Camera in Android app settings, then close and reopen this form."
+          : "Camera permission was denied. Allow camera access for this site in browser settings, then close and reopen this form.");
       } else if (["NotFoundError", "NotReadableError", "OverconstrainedError", "NotSupportedError"].includes(reason?.name)) {
         setError("No usable camera is available. Connect or enable a camera, close other apps using it, and check this site's browser camera settings.");
       } else {
@@ -549,6 +613,7 @@ useEffect(() => {
 
   const closeLeadForm = () => {
     setLeadFormOpen(false);
+    setLeadFormStep("type");
     cameraRequestIdRef.current += 1;
     cameraRequestActiveRef.current = false;
     setCameraRequesting(false);
@@ -563,18 +628,39 @@ useEffect(() => {
     previousPhotoUploadIdRef.current = null;
     setPhotoUploadId(null);
     setPhotoUploadState("empty");
+    setPhotoValidationError(false);
+    setCameraPermissionDenied(false);
     setShopPhoto(null);
     setShopPhotoPreview("");
+    setLeadType("retail");
+    setRetailType("");
+    setShortName("");
+    setShopName("");
+    setDealerName("");
+    setDealerCapacity("");
+    setGroupName("");
+    setContactPerson("");
+    setProjectDesignation("");
+    setCurrentBrand("");
+    setCurrentBrandRate("");
+    setSiteName("");
+    setPhone("");
+    setLeadAddress("");
   };
 
   const submitLead = async (event: FormEvent) => {
     event.preventDefault();
+    if (leadFormStep === "type") return;
+    if (leadType === "retail" && !retailType) {
+      setError("Select a Retail Type before submitting.");
+      return;
+    }
     if (!current) {
       setError("Capture the GPS location before submitting.");
       return;
     }
     if (!shopPhoto || !photoUploadId || photoUploadState !== "uploaded") {
-      setError("Capture and upload a new shop/site photo before submitting the lead.");
+      setPhotoValidationError(true);
       return;
     }
     setBusy(true);
@@ -583,11 +669,26 @@ useEffect(() => {
         navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000 })
       );
       await createFieldLead({
-        lead_name: leadName,
         short_name: shortName,
-        contact_person: contactPerson,
         phone,
         address: leadAddress,
+        lead_type: leadType,
+        retail_type: leadType === "retail" ? retailType : null,
+        ...(leadType === "retail" && retailType === "shop"
+          ? { shop_name: shopName }
+          : {}),
+        ...(leadType === "retail" && retailType === "dealer"
+          ? { dealer_name: dealerName, dealer_capacity: dealerCapacity }
+          : {}),
+        ...(leadType === "project"
+          ? { group_name: groupName, site_name: siteName }
+          : {}),
+        ...(leadType === "project" || retailType !== ""
+          ? { contact_person: contactPerson, contact_person_designation: projectDesignation }
+          : {}),
+        ...(leadType === "retail"
+          ? { current_brand: currentBrand, current_brand_rate: currentBrandRate === "" ? null : Number(currentBrandRate) }
+          : {}),
         latitude: submissionPosition.coords.latitude,
         longitude: submissionPosition.coords.longitude,
         gps_accuracy_meters: submissionPosition.coords.accuracy,
@@ -595,17 +696,29 @@ useEffect(() => {
         shop_photo_upload_id: photoUploadId,
       });
       setLeadFormOpen(false);
-      setLeadName("");
+      setLeadFormStep("type");
       setShortName("");
       setContactPerson("");
       setPhone("");
       setLeadAddress("");
+      setLeadType("retail");
+      setRetailType("");
+      setShopName("");
+      setDealerName("");
+      setDealerCapacity("");
+      setGroupName("");
+      setCurrentBrand("");
+      setCurrentBrandRate("");
+      setSiteName("");
+      setContactPerson("");
+      setProjectDesignation("");
       setShopPhoto(null);
       setShopPhotoPreview("");
       setPhotoUploadId(null);
       setPhotoUploadState("empty");
+      setPhotoValidationError(false);
       setUploadProgress(100);
-      setNotice("Lead submitted with exact GPS coordinates.");
+      setNotice("Lead submitted successfully.");
       setLeads(await getFieldLeads({ start_date: selectedDate, end_date: selectedDate }));
     } catch (reason: any) {
       setError(reason?.response?.data?.message || reason?.message || "Unable to submit lead.");
@@ -629,6 +742,19 @@ useEffect(() => {
     });
   }, [trackingEmployees, activeEmployeeIds, employeeSearch, employeeStatusFilter]);
 
+  const reportRows = history as any[];
+  const dashboardSummary = useMemo(() => {
+    const rows = history as any[];
+    return {
+      sessions: rows.length,
+      active: rows.filter((row) => row.status === "active").length,
+      distance: rows.reduce((total, row) => total + (Number(row.distance_km) || 0), 0),
+      stops: rows.reduce((total, row) => total + (Number(row.stop_count) || 0), 0),
+      stopSeconds: rows.reduce((total, row) => total + (Number(row.stop_duration_seconds) || 0), 0),
+      leads: rows.reduce((total, row) => total + (Number(row.lead_count) || 0), 0),
+    };
+  }, [history]);
+
   return (
     <div className="field-tracking-page">
       <div className="field-tracking-heading">
@@ -647,11 +773,12 @@ useEffect(() => {
       {notice && <div className="ft-alert success">{notice}</div>}
 
       <section className="ft-status-grid">
-        <article><span>Status</span><strong>{session?.status || "inactive"}</strong></article>
-        <article><span>Started</span><strong>{session?.started_at ? new Date(session.started_at).toLocaleString() : "-"}</strong></article>
-        <article><span>Expires</span><strong>{session?.expires_at ? new Date(session.expires_at).toLocaleString() : "-"}</strong></article>
-        <article><span>Remaining</span><strong>{formatDuration(remainingSeconds)}</strong></article>
-        <article><span>GPS Accuracy</span><strong>{current ? `${Math.round(current.coords.accuracy)} m` : "Unavailable"}</strong></article>
+        <article><span>Tracking status</span><strong>{session?.status || "inactive"}</strong></article>
+        <article><span>Active sessions</span><strong>{dashboardSummary.active}</strong></article>
+        <article><span>Distance</span><strong>{dashboardSummary.distance.toFixed(2)} km</strong></article>
+        <article><span>Confirmed stops</span><strong>{dashboardSummary.stops}</strong></article>
+        <article><span>Stop duration</span><strong>{formatDuration(dashboardSummary.stopSeconds)}</strong></article>
+        <article><span>Field leads</span><strong>{dashboardSummary.leads}</strong></article>
       </section>
 
       {hasAnyPermission(["live_tracking.start", "live_tracking.stop"]) && (
@@ -726,7 +853,10 @@ useEffect(() => {
                     ))}
                   >
                     <span className="ft-employee-avatar" aria-hidden="true">{initials}</span>
-                    <span className="ft-employee-name">{employee.employee_name}</span>
+                    <span className="ft-employee-name">
+                      {employee.employee_name}
+                      {employee.employee_code ? ` (${employee.employee_code})` : ""}
+                    </span>
                     <span className={`ft-employee-status${isActive ? " is-active" : ""}`}>
                       <span aria-hidden="true" />
                       {isActive ? "Active" : "Inactive"}
@@ -770,10 +900,16 @@ useEffect(() => {
           )) : null}
           {canAdminView ? live.flatMap((employee) =>
             (employee.stops || []).map((stop, index) => (
-              <Marker key={`${employee.session_id}-${index}`} position={[stop.latitude, stop.longitude]}>
+              <Marker key={`${employee.session_id}-${index}`} position={[stop.latitude, stop.longitude]} icon={L.divIcon({
+                className: "ft-stop-marker",
+                html: "<span>STOP</span>",
+                iconSize: [48, 48],
+                iconAnchor: [24, 48],
+              })}>
                 <Popup>
-                  <strong>{employee.employee_name}</strong><br />
-                  Stop location<br />
+                  <strong>Employee: {employee.employee_name}</strong><br />
+                  Stop Location: Recorded GPS coordinates<br />
+                  Latitude / Longitude: {Number(stop.latitude).toFixed(6)}, {Number(stop.longitude).toFixed(6)}<br />
                   Start: {new Date(stop.started_at).toLocaleString()}<br />
                   End: {stop.ended_at ? new Date(stop.ended_at).toLocaleString() : "Ongoing"}<br />
                   Duration: {formatDuration(stop.duration_seconds)}
@@ -781,10 +917,16 @@ useEffect(() => {
               </Marker>
             ))
           ) : stopMarkers.map((stop) => (
-            <Marker key={stop.id} position={[Number(stop.latitude), Number(stop.longitude)]}>
+            <Marker key={stop.id} position={[Number(stop.latitude), Number(stop.longitude)]} icon={L.divIcon({
+              className: "ft-stop-marker",
+              html: "<span>STOP</span>",
+              iconSize: [48, 48],
+              iconAnchor: [24, 48],
+            })}>
               <Popup>
-                <strong>{stop.employee_name}</strong><br />
-                Stop location<br />
+                <strong>Employee: {stop.employee_name}</strong><br />
+                Stop Location: Recorded GPS coordinates<br />
+                Latitude / Longitude: {Number(stop.latitude).toFixed(6)}, {Number(stop.longitude).toFixed(6)}<br />
                 Start: {new Date(stop.started_at).toLocaleString()}<br />
                 End: {stop.ended_at ? new Date(stop.ended_at).toLocaleString() : "Ongoing"}<br />
                 Duration: {formatDuration(stop.duration_seconds)}
@@ -798,14 +940,14 @@ useEffect(() => {
               position={[Number(lead.latitude), Number(lead.longitude)]}
               icon={L.divIcon({
                 className: "ft-lead-marker",
-                html: `<span>${String(lead.short_name || lead.lead_name).replace(/[<>&"]/g, "").slice(0, 8)}</span>`,
+                html: `<span>${String(lead.short_name || getLeadTitle(lead)).replace(/[<>&"]/g, "").slice(0, 8)}</span>`,
                 iconSize: [54, 30],
                 iconAnchor: [27, 30],
               })}
               eventHandlers={{ click: () => setSelectedLead(lead) }}
             >
               <Popup>
-                <strong>{lead.lead_name}</strong><br />
+                <strong>{getLeadTitle(lead)}</strong><br />
                 Short name: {lead.short_name}<br />
                 Employee: {lead.employee_name || "Employee"}<br />
                 Contact: {lead.phone || "-"}<br />
@@ -823,7 +965,7 @@ useEffect(() => {
       {selectedLead && (
         <section className="ft-lead-panel">
           <div className="ft-section-title">
-            <h2>{selectedLead.lead_name}</h2>
+            <h2>{getLeadTitle(selectedLead)}</h2>
             <button type="button" className="ft-button secondary" onClick={() => setSelectedLead(null)}>Close</button>
           </div>
           <div className="ft-lead-details">
@@ -836,29 +978,95 @@ useEffect(() => {
               <div><dt>Coordinates</dt><dd>{Number(selectedLead.latitude).toFixed(6)}, {Number(selectedLead.longitude).toFixed(6)}</dd></div>
               <div><dt>Lead status</dt><dd>{selectedLead.status}</dd></div>
               <div><dt>Conversion status</dt><dd>{selectedLead.status === "converted" ? "Converted" : "Not converted"}</dd></div>
+              <div><dt>Lead type</dt><dd>{selectedLead.lead_type ? String(selectedLead.lead_type).toUpperCase() : "RETAIL"}</dd></div>
+              {selectedLead.lead_type === "retail" && (
+                <div><dt>Retail type</dt><dd>{selectedLead.retail_type ? String(selectedLead.retail_type).toUpperCase() : "-"}</dd></div>
+              )}
+              {selectedLead.lead_type === "project" ? (
+                <>
+                  <div><dt>Group name</dt><dd>{selectedLead.group_name || "-"}</dd></div>
+                  <div><dt>Site name</dt><dd>{selectedLead.site_name || "-"}</dd></div>
+                  <div><dt>Contact person</dt><dd>{selectedLead.contact_person || "-"}</dd></div>
+                  <div><dt>Designation</dt><dd>{selectedLead.contact_person_designation || "-"}</dd></div>
+                </>
+              ) : selectedLead.retail_type === "dealer" ? (
+                <>
+                  <div><dt>Dealer name</dt><dd>{selectedLead.dealer_name || "-"}</dd></div>
+                  <div><dt>Contact person</dt><dd>{selectedLead.contact_person || "-"}</dd></div>
+                  <div><dt>Designation</dt><dd>{selectedLead.contact_person_designation || "-"}</dd></div>
+                  <div><dt>Current use brand</dt><dd>{selectedLead.current_brand || "-"}</dd></div>
+                  <div><dt>Brand rate</dt><dd>{selectedLead.current_brand_rate == null ? "-" : String(selectedLead.current_brand_rate)}</dd></div>
+                  <div><dt>Dealer capacity</dt><dd>{selectedLead.dealer_capacity || "-"}</dd></div>
+                </>
+              ) : selectedLead.retail_type === "shop" ? (
+                <>
+                  <div><dt>Shop name</dt><dd>{selectedLead.shop_name || "-"}</dd></div>
+                  <div><dt>Contact person</dt><dd>{selectedLead.contact_person || "-"}</dd></div>
+                  <div><dt>Designation</dt><dd>{selectedLead.contact_person_designation || "-"}</dd></div>
+                  <div><dt>Current use brand</dt><dd>{selectedLead.current_brand || "-"}</dd></div>
+                  <div><dt>Brand rate</dt><dd>{selectedLead.current_brand_rate == null ? "-" : String(selectedLead.current_brand_rate)}</dd></div>
+                </>
+              ) : (
+                <>
+                  <div><dt>Shop name</dt><dd>{selectedLead.shop_name || "-"}</dd></div>
+                  <div><dt>Currently used brand</dt><dd>{selectedLead.current_brand || "-"}</dd></div>
+                  <div><dt>Brand rate</dt><dd>{selectedLead.current_brand_rate == null ? "-" : String(selectedLead.current_brand_rate)}</dd></div>
+                </>
+              )}
             </dl>
           </div>
         </section>
       )}
 
-      {canAdminView && (
+      <section className="ft-panel">
+        <div className="ft-section-title">
+          <h2>Tracking reports</h2>
+          {hasPermission("live_tracking.reports.export") && (
+            <button className="ft-button secondary" type="button" onClick={() => downloadTrackingReport({ employee_id: selectedEmployeeIds.length === 1 ? selectedEmployeeIds[0] : undefined, start_date: selectedDate, end_date: selectedDate }).catch(() => setError("Unable to export the tracking report."))}>Export CSV</button>
+          )}
+        </div>
+        <div className="ft-table-wrap">
+          <table className="ft-table">
+            <thead><tr>{canAdminView && <th>Employee</th>}<th>Tracking date</th><th>Start</th><th>End</th><th>Duration</th><th>Stops</th><th>Stop duration</th><th>Leads</th></tr></thead>
+            <tbody>
+              {reportRows.map((row: any) => (
+                <tr key={row.id} onClick={() => setSelectedSessionId(row.id)}>
+                  {canAdminView && (
+                    <td>
+                      {row.employee_name || "-"}
+                      {row.employee_code ? ` (${row.employee_code})` : ""}
+                    </td>
+                  )}
+                  <td>{new Date(row.started_at).toLocaleDateString()}</td>
+                  <td>{new Date(row.started_at).toLocaleTimeString()}</td>
+                  <td>{row.ended_at ? new Date(row.ended_at).toLocaleTimeString() : "-"}</td>
+                  <td>{formatDuration(Number(row.tracking_duration_seconds) || 0)}</td>
+                  <td>{row.stop_count ?? 0}</td>
+                  <td>{formatDuration(Number(row.stop_duration_seconds) || 0)}</td>
+                  <td>{row.lead_count ?? 0}</td>
+                </tr>
+              ))}
+              {!reportRows.length && <tr><td colSpan={canAdminView ? 8 : 7} className="ft-empty">No tracking sessions found for this date.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {stopMarkers.length > 0 && (
         <section className="ft-panel">
-          <div className="ft-section-title">
-            <h2>Tracking reports</h2>
-            <button className="ft-button secondary" type="button" onClick={() => downloadTrackingReport().catch(() => setError("Unable to export the tracking report."))}>Export CSV</button>
-          </div>
+          <div className="ft-section-title"><h2>Confirmed stop history</h2></div>
           <div className="ft-table-wrap">
             <table className="ft-table">
-              <thead><tr><th>Employee</th><th>Started</th><th>Ended</th><th>Status</th><th>Leads</th><th>Stops</th></tr></thead>
+              <thead><tr>{canAdminView && <th>Employee</th>}<th>Stop date</th><th>Start</th><th>End</th><th>Duration</th><th>Location</th></tr></thead>
               <tbody>
-                {(history as any[]).map((row: any) => (
-                  <tr key={row.id} onClick={() => setSelectedSessionId(row.id)}>
-                    <td>{row.employee_name || "-"}</td>
-                    <td>{new Date(row.started_at).toLocaleString()}</td>
-                    <td>{row.ended_at ? new Date(row.ended_at).toLocaleString() : "-"}</td>
-                    <td>{row.status}</td>
-                    <td>{row.lead_count ?? "-"}</td>
-                    <td>{row.stop_count ?? "-"}</td>
+                {stopMarkers.map((stop) => (
+                  <tr key={stop.id}>
+                    {canAdminView && <td>{stop.employee_name || "-"}</td>}
+                    <td>{stop.stop_date ? new Date(`${stop.stop_date}T00:00:00`).toLocaleDateString() : new Date(stop.started_at).toLocaleDateString()}</td>
+                    <td>{new Date(stop.started_at).toLocaleTimeString()}</td>
+                    <td>{stop.ended_at ? new Date(stop.ended_at).toLocaleTimeString() : "-"}</td>
+                    <td>{formatDuration(Number(stop.duration_seconds) || 0)}</td>
+                    <td>{Number(stop.latitude).toFixed(6)}, {Number(stop.longitude).toFixed(6)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -869,23 +1077,89 @@ useEffect(() => {
 
       {leadFormOpen && (
         <div className="ft-modal-backdrop" role="presentation" onMouseDown={(event) => event.currentTarget === event.target && photoUploadState !== "uploading" && closeLeadForm()}>
-          <form className="ft-modal" onSubmit={submitLead}>
-            <h2>Submit Field Lead</h2>
-            {current && <p>Exact GPS: {current.coords.latitude.toFixed(6)}, {current.coords.longitude.toFixed(6)} ({leadAccuracy ? `${Math.round(leadAccuracy)} m` : "accuracy unavailable"})</p>}
-            <label>Lead name<input required value={leadName} onChange={(event) => setLeadName(event.target.value)} /></label>
-            <label>Short name<input value={shortName} onChange={(event) => setShortName(event.target.value)} /></label>
-            <label>Contact person<input value={contactPerson} onChange={(event) => setContactPerson(event.target.value)} /></label>
-            <label>Phone<input value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
-            <label>Address<textarea value={leadAddress} onChange={(event) => setLeadAddress(event.target.value)} /></label>
+          <form
+            className="ft-modal"
+            onSubmit={submitLead}
+            onInvalid={() => {
+              if (leadFormStep === "details" && (!shopPhoto || !photoUploadId || photoUploadState !== "uploaded")) {
+                setPhotoValidationError(true);
+              }
+            }}
+          >
+            {leadFormStep === "type" && (
+              <>
+                <label className="ft-lead-type">Lead Type
+                  <select
+                    value={leadType}
+                    aria-label="Lead Type"
+                    onChange={(event) => handleMainLeadTypeChange(event.target.value as typeof leadType)}
+                  >
+                    <option value="retail">Retail</option>
+                    <option value="project">Project</option>
+                  </select>
+                </label>
+                {leadType === "retail" && (
+                  <label className="ft-lead-type">Retail Type
+                    <select
+                      required
+                      value={retailType}
+                      aria-label="Retail Type"
+                      onChange={(event) => handleRetailTypeChange(event.target.value as RetailType)}
+                    >
+                      <option value="">Select Retail Type</option>
+                      <option value="dealer">Dealer</option>
+                      <option value="shop">Shop</option>
+                    </select>
+                  </label>
+                )}
+              </>
+            )}
+            {leadFormStep === "details" && (
+              <>
+            {leadType === "retail" && retailType === "dealer" && (
+              <>
+                <label>Dealer Name <span className="ft-required">(required)</span><input required maxLength={180} value={dealerName} onChange={(event) => setDealerName(event.target.value)} /></label>
+                <label>Short Name<input maxLength={30} value={shortName} onChange={(event) => setShortName(event.target.value)} /></label>
+                <label>Contact Person<input maxLength={180} value={contactPerson} onChange={(event) => setContactPerson(event.target.value)} /></label>
+                <label>Contact Person Designation <span className="ft-required">(optional)</span><input maxLength={180} value={projectDesignation} onChange={(event) => setProjectDesignation(event.target.value)} /></label>
+                <label>Current Use Brand<input maxLength={180} value={currentBrand} onChange={(event) => setCurrentBrand(event.target.value)} /></label>
+                <label>Brand Rate<input type="number" min="0" step="0.01" value={currentBrandRate} onChange={(event) => setCurrentBrandRate(event.target.value)} /></label>
+                <label>Phone Number<input maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
+                <label>Dealer Capacity<input maxLength={120} value={dealerCapacity} onChange={(event) => setDealerCapacity(event.target.value)} /></label>
+                <label>Address<textarea value={leadAddress} onChange={(event) => setLeadAddress(event.target.value)} /></label>
+              </>
+            )}
+            {leadType === "retail" && retailType === "shop" && (
+              <>
+                <label>Shop Name <span className="ft-required">(required)</span><input required maxLength={180} value={shopName} onChange={(event) => setShopName(event.target.value)} /></label>
+                <label>Short Name<input maxLength={30} value={shortName} onChange={(event) => setShortName(event.target.value)} /></label>
+                <label>Contact Person<input maxLength={180} value={contactPerson} onChange={(event) => setContactPerson(event.target.value)} /></label>
+                <label>Contact Person Designation <span className="ft-required">(optional)</span><input maxLength={180} value={projectDesignation} onChange={(event) => setProjectDesignation(event.target.value)} /></label>
+                <label>Current Use Brand<input maxLength={180} value={currentBrand} onChange={(event) => setCurrentBrand(event.target.value)} /></label>
+                <label>Brand Rate<input type="number" min="0" step="0.01" value={currentBrandRate} onChange={(event) => setCurrentBrandRate(event.target.value)} /></label>
+                <label>Phone Number<input maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
+                <label>Address<textarea value={leadAddress} onChange={(event) => setLeadAddress(event.target.value)} /></label>
+              </>
+            )}
+            {leadType === "project" && (
+              <>
+                <label>Short Name<input maxLength={30} value={shortName} onChange={(event) => setShortName(event.target.value)} /></label>
+                <label>Group Name<input maxLength={180} value={groupName} onChange={(event) => setGroupName(event.target.value)} /></label>
+                <label>Site Name <span className="ft-required">(required)</span><input required maxLength={180} value={siteName} onChange={(event) => setSiteName(event.target.value)} /></label>
+                <label>Contact Person <span className="ft-required">(required)</span><input required maxLength={180} value={contactPerson} onChange={(event) => setContactPerson(event.target.value)} /></label>
+                <label>Contact Person Designation <span className="ft-required">(optional)</span><input maxLength={180} value={projectDesignation} onChange={(event) => setProjectDesignation(event.target.value)} /></label>
+                <label>Phone Number<input maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
+                <label>Address<textarea value={leadAddress} onChange={(event) => setLeadAddress(event.target.value)} /></label>
+              </>
+            )}
             <div className="ft-photo-field">
-              <strong>Mandatory Shop/Site Photo — camera capture only</strong>
               <button
                 type="button"
                 className="ft-button secondary"
                 disabled={photoUploadState === "uploading" || cameraRequesting || Boolean(cameraStream)}
                 onClick={captureShopPhoto}
               >
-                {cameraRequesting ? "Opening Camera…" : shopPhotoPreview ? "Retake Photo with Camera" : "Capture Shop/Site Photo"}
+                Capture Shop/Site Photo
               </button>
               {cameraRequesting && <span>Requesting camera permission…</span>}
               {cameraStream && (
@@ -908,14 +1182,16 @@ useEffect(() => {
               {photoUploadState === "failed" && (
                 <button type="button" className="ft-button secondary" onClick={retryShopPhotoUpload}>Retry Photo Upload</button>
               )}
+              {photoValidationError && (
+                <span className="ft-required" role="alert">A Shop/Site Photo is required before submitting this lead.</span>
+              )}
               {cameraPermissionDenied && (
                 <div className="ft-camera-permission">
                   <span>
                     {Capacitor.isNativePlatform()
-                      ? "Camera permission is required. If Android no longer prompts, enable Camera under Settings > Apps > Rockstar CRM > Permissions."
-                      : "Camera permission is required. If your browser no longer prompts, open this site's settings from the address bar and allow Camera, then retry."}
+                      ? "Camera permission is required. Enable Camera under Settings > Apps > Rockstar CRM > Permissions, then try again."
+                      : "Camera permission is required. Allow camera access in this site's browser settings, then try again."}
                   </span>
-                  <button type="button" className="ft-button secondary" onClick={captureShopPhoto}>Request Permission Again</button>
                   {Capacitor.isNativePlatform() && (
                     <button type="button" className="ft-button secondary" onClick={openCameraSettings}>Open App Settings</button>
                   )}
@@ -924,8 +1200,12 @@ useEffect(() => {
             </div>
             <div className="ft-modal-actions">
               <button type="button" className="ft-button secondary" disabled={photoUploadState === "uploading"} onClick={closeLeadForm}>Cancel</button>
-              <button type="submit" className="ft-button primary" disabled={busy || photoUploadState !== "uploaded" || !photoUploadId}>Submit Lead</button>
+              {leadFormStep === "details" && (
+                <button type="submit" className="ft-button primary" disabled={busy}>Submit Lead</button>
+              )}
             </div>
+              </>
+            )}
           </form>
         </div>
       )}

@@ -23,8 +23,19 @@ export interface FieldLead {
   longitude: number;
   gps_accuracy_meters: number;
   submitted_at: string;
-  shop_photo_path: string;
+  shop_photo_path: string | null;
   status: "follow_up" | "converted" | "not_converted" | "lost";
+  lead_type?: "retail" | "project";
+  retail_type?: "dealer" | "shop" | null;
+  shop_name?: string | null;
+  dealer_name?: string | null;
+  dealer_capacity?: string | null;
+  group_name?: string | null;
+  current_brand?: string | null;
+  current_brand_rate?: number | null;
+  site_name?: string | null;
+  contact_person?: string | null;
+  contact_person_designation?: string | null;
 }
 
 export interface LiveEmployee {

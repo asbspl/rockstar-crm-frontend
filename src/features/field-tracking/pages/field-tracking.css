@@ -35,6 +35,44 @@
     padding: 14px;
 }
 
+.ft-stop-marker {
+    background: transparent;
+    border: 0;
+}
+
+.ft-stop-marker span {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border: 3px solid #fff;
+    border-radius: 50%;
+    background: #7c3aed;
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(76, 29, 149, .35);
+    font-size: 9px;
+    font-weight: 900;
+}
+
+.ft-modal .ft-lead-type {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 10px;
+    color: #334155;
+    font-size: 13px;
+}
+
+.ft-required {
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.ft-empty {
+    text-align: center;
+    color: #64748b;
+}
+
 .ft-status-grid span {
     display: block;
     color: #64748b;
@@ -494,6 +532,7 @@
 }
 
 .ft-modal input,
+.ft-modal select,
 .ft-modal textarea {
     border: 1px solid #cbd5e1;
     border-radius: 8px;
