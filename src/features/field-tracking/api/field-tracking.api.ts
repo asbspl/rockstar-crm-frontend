@@ -13,6 +13,7 @@ export interface TrackingSession {
 export interface FieldLead {
   id: number;
   employee_id: number;
+  tracking_session_id?: number | null;
   employee_name?: string;
   lead_name: string;
   short_name: string;
@@ -36,6 +37,74 @@ export interface FieldLead {
   site_name?: string | null;
   contact_person?: string | null;
   contact_person_designation?: string | null;
+}
+
+export interface TrackingPoint {
+  id: number;
+  session_id: number;
+  employee_id: number;
+  latitude: number;
+  longitude: number;
+  accuracy_meters: number | null;
+  captured_at: string;
+}
+
+export interface DailyTrackingStop {
+  id: number;
+  session_id: number;
+  employee_id: number;
+  latitude: number;
+  longitude: number;
+  started_at: string;
+  ended_at: string | null;
+  duration_seconds: number;
+  day_duration_seconds: number;
+  started_on_date: boolean;
+}
+
+export interface DailyTrackingSummary {
+  employee_id: number;
+  employee_name: string;
+  employee_code: string;
+  tracking_date: string;
+  session_count: number;
+  active_session_count: number;
+  status: "active" | "stopped";
+  started_at: string | null;
+  ended_at: string | null;
+  tracking_duration_seconds: number;
+  distance_km: number;
+  travel_seconds: number;
+  stop_count: number;
+  stop_duration_seconds: number;
+  lead_count: number;
+}
+
+export interface DailyTrackingSession {
+  session_id: number;
+  started_at: string;
+  ended_at: string | null;
+  expires_at: string;
+  status: "active" | "stopped" | "expired";
+  stop_reason: string | null;
+  day_started_at: string;
+  day_ended_at: string;
+  points: TrackingPoint[];
+  stops: DailyTrackingStop[];
+  leads: FieldLead[];
+}
+
+export interface DailyTrackingEmployee {
+  employee_id: number;
+  employee_name: string;
+  employee_code: string;
+  sessions: DailyTrackingSession[];
+  summary: DailyTrackingSummary;
+}
+
+export interface DailyTrackingMap {
+  date: string;
+  employees: DailyTrackingEmployee[];
 }
 
 export interface LiveEmployee {
@@ -98,6 +167,19 @@ export async function getTrackingHistory(params?: { start_date?: string; end_dat
     { params }
   );
   return response.data.data.sessions;
+}
+
+export async function getDailyTrackingMap(date: string, employeeIds?: number[]) {
+  const response = await apiClient.get<ApiResponse<DailyTrackingMap>>(
+    "/api/field-tracking/daily-map",
+    {
+      params: {
+        date,
+        ...(employeeIds?.length ? { employee_ids: employeeIds.join(",") } : {}),
+      },
+    }
+  );
+  return response.data.data;
 }
 
 export async function getRoute(sessionId: number) {

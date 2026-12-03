@@ -384,6 +384,27 @@
     text-align: center;
 }
 
+.ft-map-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    margin: 0 0 12px;
+}
+
+.ft-map-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #475569;
+    font-size: 12px;
+}
+
+.ft-map-legend i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+
 .ft-lead-marker {
     background: transparent;
     border: 0;
@@ -587,4 +608,211 @@
         gap: 4px;
         font-size: 11px;
     }
+}
+
+
+/* ===== Tracking Reports & Stops - Responsive UI ===== */
+
+.ft-panel {
+  width: 100%;
+  min-width: 0;
+  margin-top: 20px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.ft-panel .ft-section-title {
+  min-height: 58px;
+  padding: 14px 18px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ft-panel .ft-section-title h2 {
+  font-size: 18px;
+  font-weight: 750;
+  color: #0f172a;
+}
+
+.ft-panel .ft-section-title .ft-button {
+  flex-shrink: 0;
+  min-height: 38px;
+}
+
+.ft-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 #f1f5f9;
+}
+
+.ft-table {
+  width: 100%;
+  min-width: 850px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: auto;
+  font-size: 13px;
+}
+
+.ft-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 13px 14px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.035em;
+  white-space: nowrap;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.ft-table td {
+  padding: 13px 14px;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: middle;
+  border-bottom: 1px solid #edf2f7;
+}
+
+.ft-table tbody tr {
+  transition: background-color 0.15s ease;
+}
+
+.ft-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+.ft-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.ft-table tbody td:first-child {
+  color: #0f172a;
+  font-weight: 650;
+}
+
+.ft-table .ft-empty {
+  padding: 28px 16px;
+  color: #64748b;
+  text-align: center;
+  white-space: normal;
+}
+
+/* Stops table location column */
+.ft-panel .ft-table td:last-child {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== Laptop / Desktop ===== */
+@media (min-width: 901px) {
+  .ft-panel {
+    margin-top: 22px;
+  }
+
+  .ft-panel .ft-section-title {
+    padding: 16px 20px;
+  }
+
+  .ft-table {
+    min-width: 850px;
+  }
+
+  .ft-table th,
+  .ft-table td {
+    padding: 14px 16px;
+  }
+}
+
+/* ===== Tablet ===== */
+@media (max-width: 900px) {
+  .ft-panel {
+    margin-top: 16px;
+    border-radius: 10px;
+  }
+
+  .ft-table {
+    min-width: 850px;
+  }
+
+  .ft-panel .ft-section-title {
+    padding: 13px 14px;
+  }
+}
+
+/* ===== Mobile ===== */
+@media (max-width: 560px) {
+  .field-tracking-page {
+    padding: 12px;
+    overflow-x: hidden;
+  }
+
+  .ft-panel {
+    width: 100%;
+    margin-top: 14px;
+    border-radius: 10px;
+  }
+
+  .ft-panel .ft-section-title {
+    padding: 12px;
+    align-items: center;
+  }
+
+  .ft-panel .ft-section-title h2 {
+    font-size: 16px;
+  }
+
+  .ft-panel .ft-section-title .ft-button {
+    padding: 8px 11px;
+    min-height: 34px;
+    font-size: 12px;
+  }
+
+  .ft-table-wrap {
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-width: 100%;
+  }
+
+  .ft-table {
+    min-width: 850px;
+    font-size: 12px;
+  }
+
+  .ft-table th {
+    padding: 11px 10px;
+    font-size: 10px;
+  }
+
+  .ft-table td {
+    padding: 11px 10px;
+    font-size: 12px;
+  }
+
+  .ft-table tbody tr:hover {
+    background: transparent;
+  }
+
+  .ft-table-wrap::-webkit-scrollbar {
+    height: 5px;
+  }
+
+  .ft-table-wrap::-webkit-scrollbar-thumb {
+    background: #94a3b8;
+    border-radius: 10px;
+  }
+
+  .ft-table-wrap::-webkit-scrollbar-track {
+    background: #f1f5f9;
+  }
 }

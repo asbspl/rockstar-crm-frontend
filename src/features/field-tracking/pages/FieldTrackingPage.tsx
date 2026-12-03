@@ -14,29 +14,40 @@ import {
   getAdminLive,
   getAdminActiveStatus,
   getAdminEmployees,
-  getFieldLeads,
+  getDailyTrackingMap,
   getTrackingStatus,
   startTracking,
   stopTracking,
   uploadGpsPoint,
   type FieldLead,
+  type DailyTrackingMap,
+  type DailyTrackingStop,
+  type DailyTrackingSummary,
   type LiveEmployee,
   type TrackingEmployee,
   type TrackingSession,
-  getTrackingHistory,
-  getRoute,
-  getStops,
-  getAdminHistory,
-  downloadTrackingReport,
   getFieldLeadPhoto,
   uploadFieldLeadPhoto,
 } from "../api/field-tracking.api";
 import "./field-tracking.css";
 
-type Point = { latitude: number; longitude: number; captured_at: string; accuracy_meters?: number };
 type RetailType = "dealer" | "shop" | "";
 
-const routeColors = ["#2563eb", "#dc2626", "#059669", "#7c3aed", "#ea580c", "#0891b2"];
+const EMPTY_DAILY_EMPLOYEES: DailyTrackingMap["employees"] = [];
+
+function getEmployeeColor(employeeId: number) {
+  const hue = ((Math.abs(employeeId) * 137.508) % 360 + 360) % 360;
+  return `hsl(${hue.toFixed(2)} 72% 40%)`;
+}
+
+function getErrorMessage(reason: unknown, fallback: string) {
+  if (typeof reason !== "object" || reason === null || !("response" in reason)) return fallback;
+  const response = reason.response;
+  if (typeof response !== "object" || response === null || !("data" in response)) return fallback;
+  const data = response.data;
+  if (typeof data !== "object" || data === null || !("message" in data)) return fallback;
+  return typeof data.message === "string" ? data.message : fallback;
+}
 
 const FieldTrackingNative = registerPlugin<{
   start(options: { sessionId: number; apiBaseUrl: string; accessToken: string }): Promise<{ started: boolean }>;
@@ -59,6 +70,51 @@ function formatDuration(seconds: number) {
   return `${hours}h ${minutes}m`;
 }
 
+function downloadDailyTrackingReport(
+  date: string,
+  employees: DailyTrackingMap["employees"],
+  stops: Array<DailyTrackingStop & {
+    employee_name: string;
+    employee_code: string;
+    stop_number: number;
+  }>
+) {
+  const headers = [
+    "Record type", "Tracking date", "Employee ID", "Employee", "Employee code",
+    "Session count", "Daily start", "Daily end", "Tracking duration (seconds)",
+    "Distance (km)", "Total stops", "Total stop duration (seconds)", "Lead count",
+    "Stop number", "Stop start", "Stop end", "Individual stop duration (seconds)",
+    "Latitude", "Longitude",
+  ];
+  const rows: unknown[][] = employees.map((employee) => {
+    const summary = employee.summary;
+    return [
+      "Daily summary", date, summary.employee_id, summary.employee_name, summary.employee_code,
+      summary.session_count, summary.started_at, summary.ended_at, summary.tracking_duration_seconds,
+      summary.distance_km, summary.stop_count, summary.stop_duration_seconds, summary.lead_count,
+      "", "", "", "", "", "",
+    ];
+  });
+  for (const stop of stops) {
+    rows.push([
+      "Stop", date, stop.employee_id, stop.employee_name, stop.employee_code,
+      "", "", "", "", "", "", "", "", stop.stop_number, stop.started_at, stop.ended_at,
+      stop.duration_seconds, stop.latitude, stop.longitude,
+    ]);
+  }
+  const escape = (value: unknown) =>
+    `"${String(value ?? "").replace(/"/g, '""')}"`;
+  const csv = [headers, ...rows].map((row) => row.map(escape).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "field-tracking-daily-report.csv";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 function getLeadTitle(lead: FieldLead) {
   if (lead.lead_type === "project") return lead.site_name || lead.lead_name;
   if (lead.retail_type === "dealer") return lead.dealer_name || lead.lead_name;
@@ -79,11 +135,10 @@ export default function FieldTrackingPage() {
   const [live, setLive] = useState<LiveEmployee[]>([]);
   const [trackingEmployees, setTrackingEmployees] = useState<TrackingEmployee[]>([]);
   const [employeeListState, setEmployeeListState] = useState<"loading" | "loaded" | "error">("loading");
-  const [leads, setLeads] = useState<FieldLead[]>([]);
-  const [history, setHistory] = useState<unknown[]>([]);
-  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
-  const [routePoints, setRoutePoints] = useState<Point[]>([]);
-  const [stopMarkers, setStopMarkers] = useState<any[]>([]);
+  const [dailyMapResult, setDailyMapResult] = useState<{
+    requestKey: string;
+    data: DailyTrackingMap;
+  } | null>(null);
   const [leadFormOpen, setLeadFormOpen] = useState(false);
   const [leadFormStep, setLeadFormStep] = useState<"type" | "details">("type");
   const [shortName, setShortName] = useState("");
@@ -107,6 +162,7 @@ export default function FieldTrackingPage() {
   const [photoUploadId, setPhotoUploadId] = useState<string | null>(null);
   const [photoUploadState, setPhotoUploadState] = useState<"empty" | "captured" | "uploading" | "uploaded" | "failed">("empty");
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [cameraFacingMode, setCameraFacingMode] = useState<"user" | "environment">("environment");
   const [cameraRequesting, setCameraRequesting] = useState(false);
   const [cameraPermissionDenied, setCameraPermissionDenied] = useState(false);
   const [leadPhotoUrl, setLeadPhotoUrl] = useState("");
@@ -120,6 +176,13 @@ export default function FieldTrackingPage() {
   const previousPhotoUploadIdRef = useRef<string | null>(null);
   const cameraRequestIdRef = useRef(0);
   const cameraRequestActiveRef = useRef(false);
+  const employeeSelectionKey = canAdminView
+    ? [...selectedEmployeeIds].sort((left, right) => left - right).join(",")
+    : "self";
+  const dailyMapRequestKey = `${selectedDate}:${employeeSelectionKey}`;
+  const dailyMap = dailyMapResult?.requestKey === dailyMapRequestKey
+    ? dailyMapResult.data
+    : null;
 
   useEffect(() => {
     if (!cameraVideoRef.current || !cameraStream) return;
@@ -174,121 +237,78 @@ export default function FieldTrackingPage() {
 
   useEffect(() => {
     refreshEmployeeData().catch((reason) => setError(reason?.response?.data?.message || "Unable to load tracking status."));
-    getFieldLeads({ start_date: selectedDate, end_date: selectedDate }).then(setLeads).catch(() => setLeads([]));
-    getTrackingHistory({ start_date: selectedDate, end_date: selectedDate }).then(setHistory).catch(() => setHistory([]));
   }, []);
-
-useEffect(() => {
-  if (!canAdminView) return;
-
-  let isMounted = true;
-
-  const load = async () => {
-    try {
-      const hasActiveTracking = await getAdminActiveStatus();
-
-      if (!isMounted) return;
-
-      if (!hasActiveTracking) {
-        setLive([]);
-        return;
-      }
-
-      const liveEmployees = await getAdminLive();
-
-      if (isMounted) {
-        setLive(liveEmployees);
-        const filtered = selectedEmployeeIds.length
-          ? liveEmployees.filter((employee) => selectedEmployeeIds.includes(employee.employee_id))
-          : liveEmployees;
-        const routeGroups = await Promise.all(filtered.map((employee) =>
-          getRoute(employee.session_id).catch(() => [])
-        ));
-        if (isMounted) setRoutePoints(routeGroups.flat() as Point[]);
-      }
-    } catch (reason: any) {
-      if (isMounted) {
-        setError(
-          reason?.response?.data?.message ||
-            "Unable to load live map."
-        );
-      }
-    }
-  };
-
-  load();
-
-  const timer = window.setInterval(load, 15000);
-
-  return () => {
-    isMounted = false;
-    window.clearInterval(timer);
-  };
-}, [canAdminView, selectedEmployeeIds]);
-
-useEffect(() => {
-  if (!canAdminView) return;
-  let isMounted = true;
-  getAdminEmployees()
-    .then((employees) => {
-      if (isMounted) {
-        setTrackingEmployees(employees);
-        setEmployeeListState("loaded");
-      }
-    })
-    .catch((reason) => {
-      if (isMounted) {
-        setEmployeeListState("error");
-        setError(reason?.response?.data?.message || "Unable to load Field Tracking employees.");
-      }
-    });
-  return () => {
-    isMounted = false;
-  };
-}, [canAdminView]);
-
-  useEffect(() => {
-    if (!selectedSessionId) return;
-    Promise.all([getRoute(selectedSessionId), getStops(selectedSessionId)])
-      .then(([points, stops]) => {
-        setRoutePoints(points as Point[]);
-        setStopMarkers(stops as any[]);
-      })
-      .catch((reason) => setError(reason?.response?.data?.message || "Unable to load route."));
-  }, [selectedSessionId]);
-
-  useEffect(() => {
-    if (canAdminView) {
-      getAdminHistory({
-        start_date: selectedDate,
-        end_date: selectedDate,
-        employee_id: selectedEmployeeIds.length === 1 ? selectedEmployeeIds[0] : undefined,
-      }).then(setHistory).catch(() => setHistory([]));
-      getFieldLeads({
-        start_date: selectedDate,
-        end_date: selectedDate,
-        employee_id: selectedEmployeeIds.length === 1 ? selectedEmployeeIds[0] : undefined,
-      }).then(setLeads).catch(() => setLeads([]));
-    } else {
-      getTrackingHistory({ start_date: selectedDate, end_date: selectedDate }).then(setHistory).catch(() => setHistory([]));
-      getFieldLeads({ start_date: selectedDate, end_date: selectedDate }).then(setLeads).catch(() => setLeads([]));
-    }
-  }, [selectedDate, selectedEmployeeIds, canAdminView]);
-
-  useEffect(() => {
-    if (canAdminView) return;
-    const sessions = history as any[];
-    setSelectedSessionId(sessions.length ? Number(sessions[0].id) : null);
-  }, [history, canAdminView]);
 
   useEffect(() => {
     if (!canAdminView) return;
-    getAdminHistory({
-      start_date: selectedDate,
-      end_date: selectedDate,
-      employee_id: selectedEmployeeIds.length === 1 ? selectedEmployeeIds[0] : undefined,
-    }).then(setHistory).catch(() => setHistory([]));
-  }, [canAdminView, selectedDate, selectedEmployeeIds]);
+    let active = true;
+    getAdminEmployees()
+      .then((employees) => {
+        if (active) {
+          setTrackingEmployees(employees);
+          setEmployeeListState("loaded");
+        }
+      })
+      .catch((reason) => {
+        if (active) {
+          setEmployeeListState("error");
+          setError(reason?.response?.data?.message || "Unable to load Field Tracking employees.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [canAdminView]);
+
+  useEffect(() => {
+    let active = true;
+    const isToday = selectedDate === new Date().toISOString().slice(0, 10);
+    const loadDailyMap = async () => {
+      try {
+        const data = await getDailyTrackingMap(
+          selectedDate,
+          canAdminView ? selectedEmployeeIds : undefined
+        );
+        if (active) setDailyMapResult({ requestKey: dailyMapRequestKey, data });
+      } catch (reason: unknown) {
+        if (active) {
+          setError(getErrorMessage(reason, "Unable to load daily tracking data."));
+        }
+      }
+    };
+    loadDailyMap();
+    const timer = isToday ? window.setInterval(loadDailyMap, 30000) : null;
+    return () => {
+      active = false;
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [selectedDate, selectedEmployeeIds, canAdminView, dailyMapRequestKey]);
+
+  useEffect(() => {
+    if (!canAdminView) return;
+    let active = true;
+    const loadLivePositions = async () => {
+      try {
+        const hasActiveTracking = await getAdminActiveStatus();
+        if (!active) return;
+        if (!hasActiveTracking) {
+          setLive([]);
+          return;
+        }
+        setLive(await getAdminLive());
+      } catch (reason: unknown) {
+        if (active) {
+          setError(getErrorMessage(reason, "Unable to load live employee locations."));
+        }
+      }
+    };
+    loadLivePositions();
+    const timer = window.setInterval(loadLivePositions, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [canAdminView]);
 
   const captureAndUpload = () => {
     if (!session || session.status !== "active") return;
@@ -526,7 +546,12 @@ useEffect(() => {
         throw new Error("Camera access is unavailable in this browser or page context. Use a supported browser over HTTPS and allow camera access in site settings.");
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+  video: {
+    facingMode: { ideal: cameraFacingMode },
+  },
+  audio: false,
+});
       if (requestId !== cameraRequestIdRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -555,6 +580,29 @@ useEffect(() => {
       }
     }
   };
+  const switchCamera = async () => {
+  const nextMode = cameraFacingMode === "environment" ? "user" : "environment";
+
+  cameraStream?.getTracks().forEach((track) => track.stop());
+  setCameraStream(null);
+  setCameraFacingMode(nextMode);
+
+  cameraRequestActiveRef.current = false;
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: nextMode },
+      },
+      audio: false,
+    });
+
+    setCameraStream(stream);
+    setError("");
+  } catch (reason: any) {
+    setError(reason?.message || "Unable to switch camera.");
+  }
+};
 
   const captureWebCameraFrame = async () => {
     const video = cameraVideoRef.current;
@@ -719,7 +767,11 @@ useEffect(() => {
       setPhotoValidationError(false);
       setUploadProgress(100);
       setNotice("Lead submitted successfully.");
-      setLeads(await getFieldLeads({ start_date: selectedDate, end_date: selectedDate }));
+      const updatedMap = await getDailyTrackingMap(
+        selectedDate,
+        canAdminView ? selectedEmployeeIds : undefined
+      );
+      setDailyMapResult({ requestKey: dailyMapRequestKey, data: updatedMap });
     } catch (reason: any) {
       setError(reason?.response?.data?.message || reason?.message || "Unable to submit lead.");
     } finally {
@@ -727,7 +779,51 @@ useEffect(() => {
     }
   };
 
-  const routePolyline = routePoints.map((point) => [point.latitude, point.longitude] as [number, number]);
+  const dailyEmployees = dailyMap?.employees || EMPTY_DAILY_EMPLOYEES;
+  const routeSegments = useMemo(
+    () => dailyEmployees.flatMap((employee) => employee.sessions.map((session) => ({
+      employee_id: employee.employee_id,
+      employee_name: employee.employee_name,
+      session_id: session.session_id,
+      points: session.points,
+    }))),
+    [dailyEmployees]
+  );
+  const dailyStops = useMemo(() => {
+    const stops = dailyEmployees.flatMap((employee) => employee.sessions.flatMap((trackingSession) =>
+      trackingSession.stops.map((stop) => ({
+        ...stop,
+        employee_id: employee.employee_id,
+        employee_name: employee.employee_name,
+        employee_code: employee.employee_code,
+      }))
+    ));
+    stops.sort((left, right) =>
+      left.employee_name.localeCompare(right.employee_name) ||
+      left.started_at.localeCompare(right.started_at) ||
+      left.id - right.id
+    );
+    const stopCounts = new Map<number, number>();
+    return stops.map((stop) => {
+      const stop_number = (stopCounts.get(stop.employee_id) || 0) + 1;
+      stopCounts.set(stop.employee_id, stop_number);
+      return { ...stop, stop_number };
+    });
+  }, [dailyEmployees]);
+  const dailyLeads = useMemo(
+    () => dailyEmployees.flatMap((employee) => employee.sessions.flatMap((trackingSession) =>
+      trackingSession.leads.map((lead) => ({
+        ...lead,
+        employee_id: employee.employee_id,
+        employee_name: employee.employee_name,
+      }))
+    )),
+    [dailyEmployees]
+  );
+  const isSelectedDateToday = selectedDate === new Date().toISOString().slice(0, 10);
+  const visibleLiveEmployees = isSelectedDateToday
+    ? live.filter((employee) => !selectedEmployeeIds.length || selectedEmployeeIds.includes(employee.employee_id))
+    : [];
   const activeEmployeeIds = useMemo(
     () => new Set(live.map((employee) => employee.employee_id)),
     [live]
@@ -742,18 +838,18 @@ useEffect(() => {
     });
   }, [trackingEmployees, activeEmployeeIds, employeeSearch, employeeStatusFilter]);
 
-  const reportRows = history as any[];
+  const reportRows: DailyTrackingSummary[] = dailyEmployees.map((employee) => employee.summary);
   const dashboardSummary = useMemo(() => {
-    const rows = history as any[];
+    const rows = dailyEmployees.map((employee) => employee.summary);
     return {
-      sessions: rows.length,
-      active: rows.filter((row) => row.status === "active").length,
+      sessions: rows.reduce((total, row) => total + row.session_count, 0),
+      active: rows.reduce((total, row) => total + row.active_session_count, 0),
       distance: rows.reduce((total, row) => total + (Number(row.distance_km) || 0), 0),
       stops: rows.reduce((total, row) => total + (Number(row.stop_count) || 0), 0),
       stopSeconds: rows.reduce((total, row) => total + (Number(row.stop_duration_seconds) || 0), 0),
       leads: rows.reduce((total, row) => total + (Number(row.lead_count) || 0), 0),
     };
-  }, [history]);
+  }, [dailyEmployees]);
 
   return (
     <div className="field-tracking-page">
@@ -787,10 +883,13 @@ useEffect(() => {
 
       <section className="ft-map-card">
         <div className="ft-section-title">
-          <h2>{canAdminView ? "Live employee map" : "My tracking map"}</h2>
+          <h2>{canAdminView ? "Daily employee tracking map" : "My daily tracking map"}</h2>
           <label className="ft-date-filter">Date
             <input type="date" value={selectedDate} max={new Date().toISOString().slice(0, 10)}
-              onChange={(event) => setSelectedDate(event.target.value)} />
+              onChange={(event) => {
+                setSelectedLead(null);
+                setSelectedDate(event.target.value);
+              }} />
           </label>
         </div>
         {canAdminView && (
@@ -846,11 +945,14 @@ useEffect(() => {
                     type="button"
                     className={`ft-employee-option${isSelected ? " is-selected" : ""}`}
                     aria-pressed={isSelected}
-                    onClick={() => setSelectedEmployeeIds((current) => (
-                      isSelected
-                        ? current.filter((id) => id !== employee.employee_id)
-                        : [...current, employee.employee_id]
-                    ))}
+                    onClick={() => {
+                      setSelectedLead(null);
+                      setSelectedEmployeeIds((current) => (
+                        isSelected
+                          ? current.filter((id) => id !== employee.employee_id)
+                          : [...current, employee.employee_id]
+                      ));
+                    }}
                   >
                     <span className="ft-employee-avatar" aria-hidden="true">{initials}</span>
                     <span className="ft-employee-name">
@@ -880,15 +982,30 @@ useEffect(() => {
             </div>
           </section>
         )}
+        {dailyEmployees.length > 0 && (
+          <div className="ft-map-legend" aria-label="Employee route colors">
+            {dailyEmployees.map((employee) => (
+              <span key={employee.employee_id}>
+                <i style={{ backgroundColor: getEmployeeColor(employee.employee_id) }} aria-hidden="true" />
+                {employee.employee_name}
+              </span>
+            ))}
+          </div>
+        )}
         <MapContainer center={[18.5204, 73.8567]} zoom={12} className="ft-map">
           <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-          {canAdminView ? live.map((employee, index) => (
-            employee.latitude != null && employee.longitude != null && (
+          {visibleLiveEmployees.map((employee) => (
+            employee.latitude != null && employee.longitude != null &&
+            Number.isFinite(Number(employee.latitude)) && Number.isFinite(Number(employee.longitude)) && (
               <CircleMarker
                 key={employee.session_id}
-                center={[employee.latitude, employee.longitude]}
+                center={[Number(employee.latitude), Number(employee.longitude)]}
                 radius={9}
-                pathOptions={{ color: routeColors[index % routeColors.length], fillColor: routeColors[index % routeColors.length], fillOpacity: 0.8 }}
+                pathOptions={{
+                  color: getEmployeeColor(employee.employee_id),
+                  fillColor: getEmployeeColor(employee.employee_id),
+                  fillOpacity: 0.8,
+                }}
               >
                 <Popup>
                   <strong>{employee.employee_name}</strong><br />
@@ -897,67 +1014,67 @@ useEffect(() => {
                 </Popup>
               </CircleMarker>
             )
-          )) : null}
-          {canAdminView ? live.flatMap((employee) =>
-            (employee.stops || []).map((stop, index) => (
-              <Marker key={`${employee.session_id}-${index}`} position={[stop.latitude, stop.longitude]} icon={L.divIcon({
+          ))}
+          {routeSegments.map((segment) => {
+            const positions = segment.points
+              .filter((point) => Number.isFinite(Number(point.latitude)) && Number.isFinite(Number(point.longitude)))
+              .map((point) => [Number(point.latitude), Number(point.longitude)] as [number, number]);
+            return positions.length > 1 ? (
+              <Polyline
+                key={`${segment.employee_id}-${segment.session_id}`}
+                positions={positions}
+                pathOptions={{ color: getEmployeeColor(segment.employee_id), weight: 4 }}
+              />
+            ) : null;
+          })}
+          {dailyStops.map((stop) => (
+            Number.isFinite(Number(stop.latitude)) && Number.isFinite(Number(stop.longitude)) && (
+              <Marker key={`${stop.employee_id}-${stop.id}`} position={[Number(stop.latitude), Number(stop.longitude)]} icon={L.divIcon({
                 className: "ft-stop-marker",
-                html: "<span>STOP</span>",
+                html: `<span style="background-color:${getEmployeeColor(stop.employee_id)}">S${stop.stop_number}</span>`,
                 iconSize: [48, 48],
                 iconAnchor: [24, 48],
               })}>
                 <Popup>
-                  <strong>Employee: {employee.employee_name}</strong><br />
-                  Stop Location: Recorded GPS coordinates<br />
-                  Latitude / Longitude: {Number(stop.latitude).toFixed(6)}, {Number(stop.longitude).toFixed(6)}<br />
+                  <strong>Employee: {stop.employee_name}</strong><br />
+                  Stop: {stop.stop_number}<br />
+                  Duration: {formatDuration(Number(stop.duration_seconds) || 0)}<br />
                   Start: {new Date(stop.started_at).toLocaleString()}<br />
                   End: {stop.ended_at ? new Date(stop.ended_at).toLocaleString() : "Ongoing"}<br />
-                  Duration: {formatDuration(stop.duration_seconds)}
+                  Location: {Number(stop.latitude).toFixed(6)}, {Number(stop.longitude).toFixed(6)}
                 </Popup>
               </Marker>
-            ))
-          ) : stopMarkers.map((stop) => (
-            <Marker key={stop.id} position={[Number(stop.latitude), Number(stop.longitude)]} icon={L.divIcon({
-              className: "ft-stop-marker",
-              html: "<span>STOP</span>",
-              iconSize: [48, 48],
-              iconAnchor: [24, 48],
-            })}>
-              <Popup>
-                <strong>Employee: {stop.employee_name}</strong><br />
-                Stop Location: Recorded GPS coordinates<br />
-                Latitude / Longitude: {Number(stop.latitude).toFixed(6)}, {Number(stop.longitude).toFixed(6)}<br />
-                Start: {new Date(stop.started_at).toLocaleString()}<br />
-                End: {stop.ended_at ? new Date(stop.ended_at).toLocaleString() : "Ongoing"}<br />
-                Duration: {formatDuration(stop.duration_seconds)}
-              </Popup>
-            </Marker>
+            )
           ))}
-          {routePolyline.length > 1 && <Polyline positions={routePolyline} pathOptions={{ color: "#2563eb", weight: 4 }} />}
-          {leads.map((lead) => (
-            <Marker
-              key={lead.id}
-              position={[Number(lead.latitude), Number(lead.longitude)]}
-              icon={L.divIcon({
-                className: "ft-lead-marker",
-                html: `<span>${String(lead.short_name || getLeadTitle(lead)).replace(/[<>&"]/g, "").slice(0, 8)}</span>`,
-                iconSize: [54, 30],
-                iconAnchor: [27, 30],
-              })}
-              eventHandlers={{ click: () => setSelectedLead(lead) }}
-            >
-              <Popup>
-                <strong>{getLeadTitle(lead)}</strong><br />
-                Short name: {lead.short_name}<br />
-                Employee: {lead.employee_name || "Employee"}<br />
-                Contact: {lead.phone || "-"}<br />
-                Created: {new Date(lead.submitted_at).toLocaleString()}<br />
-                Location: {Number(lead.latitude).toFixed(6)}, {Number(lead.longitude).toFixed(6)}<br />
-                Status: {lead.status}<br />
-                Conversion: {lead.status === "converted" ? "Converted" : "Not converted"}
-              </Popup>
-            </Marker>
-          ))}
+          {dailyLeads.map((lead) => {
+            if (!Number.isFinite(Number(lead.latitude)) || !Number.isFinite(Number(lead.longitude))) return null;
+            const markerLabel = String(lead.short_name || getLeadTitle(lead)).replace(/[<>&"]/g, "");
+            const markerWidth = Math.max(54, Math.min(230, markerLabel.length * 7 + 16));
+            return (
+              <Marker
+                key={`${lead.employee_id}-${lead.id}`}
+                position={[Number(lead.latitude), Number(lead.longitude)]}
+                icon={L.divIcon({
+                  className: "ft-lead-marker",
+                  html: `<span style="background-color:${getEmployeeColor(lead.employee_id)}">${markerLabel}</span>`,
+                  iconSize: [markerWidth, 30],
+                  iconAnchor: [markerWidth / 2, 30],
+                })}
+                eventHandlers={{ click: () => setSelectedLead(lead) }}
+              >
+                <Popup>
+                  <strong>{getLeadTitle(lead)}</strong><br />
+                  Short name: {lead.short_name}<br />
+                  Employee: {lead.employee_name || "Employee"}<br />
+                  Contact: {lead.phone || "-"}<br />
+                  Created: {new Date(lead.submitted_at).toLocaleString()}<br />
+                  Location: {Number(lead.latitude).toFixed(6)}, {Number(lead.longitude).toFixed(6)}<br />
+                  Status: {lead.status}<br />
+                  Conversion: {lead.status === "converted" ? "Converted" : "Not converted"}
+                </Popup>
+              </Marker>
+            );
+          })}
           <FocusLead lead={selectedLead} />
         </MapContainer>
       </section>
@@ -1022,47 +1139,63 @@ useEffect(() => {
         <div className="ft-section-title">
           <h2>Tracking reports</h2>
           {hasPermission("live_tracking.reports.export") && (
-            <button className="ft-button secondary" type="button" onClick={() => downloadTrackingReport({ employee_id: selectedEmployeeIds.length === 1 ? selectedEmployeeIds[0] : undefined, start_date: selectedDate, end_date: selectedDate }).catch(() => setError("Unable to export the tracking report."))}>Export CSV</button>
+            <button
+              className="ft-button secondary"
+              type="button"
+              disabled={!dailyMap}
+              onClick={() => downloadDailyTrackingReport(selectedDate, dailyEmployees, dailyStops)}
+            >
+              Export CSV
+            </button>
           )}
         </div>
         <div className="ft-table-wrap">
           <table className="ft-table">
             <thead><tr>{canAdminView && <th>Employee</th>}<th>Tracking date</th><th>Start</th><th>End</th><th>Duration</th><th>Stops</th><th>Stop duration</th><th>Leads</th></tr></thead>
             <tbody>
-              {reportRows.map((row: any) => (
-                <tr key={row.id} onClick={() => setSelectedSessionId(row.id)}>
+              {reportRows.map((row) => (
+                <tr
+                  key={row.employee_id}
+                  onClick={() => {
+                    if (canAdminView) {
+                      setSelectedLead(null);
+                      setSelectedEmployeeIds([row.employee_id]);
+                    }
+                  }}
+                >
                   {canAdminView && (
                     <td>
                       {row.employee_name || "-"}
                       {row.employee_code ? ` (${row.employee_code})` : ""}
                     </td>
                   )}
-                  <td>{new Date(row.started_at).toLocaleDateString()}</td>
-                  <td>{new Date(row.started_at).toLocaleTimeString()}</td>
+                  <td>{new Date(`${row.tracking_date}T00:00:00`).toLocaleDateString()}</td>
+                  <td>{row.started_at ? new Date(row.started_at).toLocaleTimeString() : "-"}</td>
                   <td>{row.ended_at ? new Date(row.ended_at).toLocaleTimeString() : "-"}</td>
-                  <td>{formatDuration(Number(row.tracking_duration_seconds) || 0)}</td>
-                  <td>{row.stop_count ?? 0}</td>
-                  <td>{formatDuration(Number(row.stop_duration_seconds) || 0)}</td>
-                  <td>{row.lead_count ?? 0}</td>
+                  <td>{formatDuration(row.tracking_duration_seconds)}</td>
+                  <td>{row.stop_count}</td>
+                  <td>{formatDuration(row.stop_duration_seconds)}</td>
+                  <td>{row.lead_count}</td>
                 </tr>
               ))}
-              {!reportRows.length && <tr><td colSpan={canAdminView ? 8 : 7} className="ft-empty">No tracking sessions found for this date.</td></tr>}
+              {!reportRows.length && <tr><td colSpan={canAdminView ? 8 : 7} className="ft-empty">No tracking data found for this date.</td></tr>}
             </tbody>
           </table>
         </div>
       </section>
 
-      {stopMarkers.length > 0 && (
+      {dailyStops.length > 0 && (
         <section className="ft-panel">
-          <div className="ft-section-title"><h2>Confirmed stop history</h2></div>
+          <div className="ft-section-title"><h2>Stops for selected date</h2></div>
           <div className="ft-table-wrap">
             <table className="ft-table">
-              <thead><tr>{canAdminView && <th>Employee</th>}<th>Stop date</th><th>Start</th><th>End</th><th>Duration</th><th>Location</th></tr></thead>
+              <thead><tr>{canAdminView && <th>Employee</th>}<th>Stop #</th><th>Stop date</th><th>Start</th><th>End</th><th>Duration</th><th>Location</th></tr></thead>
               <tbody>
-                {stopMarkers.map((stop) => (
-                  <tr key={stop.id}>
+                {dailyStops.map((stop) => (
+                  <tr key={`${stop.employee_id}-${stop.id}`}>
                     {canAdminView && <td>{stop.employee_name || "-"}</td>}
-                    <td>{stop.stop_date ? new Date(`${stop.stop_date}T00:00:00`).toLocaleDateString() : new Date(stop.started_at).toLocaleDateString()}</td>
+                    <td>{stop.stop_number}</td>
+                    <td>{new Date(`${new Date(stop.started_at).toISOString().slice(0, 10)}T00:00:00`).toLocaleDateString()}</td>
                     <td>{new Date(stop.started_at).toLocaleTimeString()}</td>
                     <td>{stop.ended_at ? new Date(stop.ended_at).toLocaleTimeString() : "-"}</td>
                     <td>{formatDuration(Number(stop.duration_seconds) || 0)}</td>
@@ -1162,15 +1295,43 @@ useEffect(() => {
                 Capture Shop/Site Photo
               </button>
               {cameraRequesting && <span>Requesting camera permission…</span>}
-              {cameraStream && (
-                <div className="ft-camera-capture">
-                  <video ref={cameraVideoRef} autoPlay playsInline muted aria-label="Live camera preview" />
-                  <div className="ft-modal-actions">
-                    <button type="button" className="ft-button secondary" onClick={closeCameraPreview}>Close Camera</button>
-                    <button type="button" className="ft-button primary" onClick={captureWebCameraFrame}>Take Photo</button>
-                  </div>
-                </div>
-              )}
+{cameraStream && (
+  <div className="ft-camera-capture">
+    <video
+      ref={cameraVideoRef}
+      autoPlay
+      playsInline
+      muted
+      aria-label="Live camera preview"
+    />
+
+    <div className="ft-modal-actions">
+      <button
+        type="button"
+        className="ft-button secondary"
+        onClick={switchCamera}
+      >
+        Switch to {cameraFacingMode === "environment" ? "Front" : "Back"} Camera
+      </button>
+
+      <button
+        type="button"
+        className="ft-button secondary"
+        onClick={closeCameraPreview}
+      >
+        Close Camera
+      </button>
+
+      <button
+        type="button"
+        className="ft-button primary"
+        onClick={captureWebCameraFrame}
+      >
+        Take Photo
+      </button>
+    </div>
+  </div>
+)}
               {shopPhotoPreview && <img className="ft-photo-preview" src={shopPhotoPreview} alt="Captured shop or site" />}
               {photoUploadState === "uploading" && (
                 <div>
