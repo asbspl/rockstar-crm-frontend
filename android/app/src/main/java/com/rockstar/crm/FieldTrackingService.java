@@ -12,7 +12,10 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.webkit.CookieManager;
 
 import androidx.core.app.NotificationCompat;
 
@@ -20,67 +23,118 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Executors;
 
 public class FieldTrackingService extends Service implements LocationListener {
     private static final String CHANNEL_ID = "rockstar_field_tracking";
-    private static final String QUEUE_KEY = "field_tracking_queue";
+    private static final String PREFS_NAME = "field_tracking";
+    private static final long CAPTURE_INTERVAL_MS = 30000;
+    private static final int MAX_QUEUED_POINTS = 5000;
+    private static final int PAUSE_AT_POINTS = MAX_QUEUED_POINTS - 2;
+    private static final int UPLOAD_BATCH_SIZE = 50;
+
+    public interface FlushCallback {
+        void onComplete(boolean flushed);
+    }
+
+    private static volatile FieldTrackingService runningService;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ScheduledExecutorService queueExecutor =
+        Executors.newSingleThreadScheduledExecutor();
+    private final Object locationLock = new Object();
     private LocationManager locationManager;
+    private FieldTrackingQueueDb queueDb;
     private int sessionId;
     private String apiBaseUrl;
     private String accessToken;
+    private String refreshToken;
+    private Location pendingLocation;
+    private boolean locationUpdatesRegistered;
+    private volatile boolean queueAtCapacity;
+    private int retryAttempts;
+    private long retryAtMillis;
+
+    private final Runnable sampleLocation = new Runnable() {
+        @Override
+        public void run() {
+            if (sessionId <= 0) return;
+            Location sample;
+            synchronized (locationLock) {
+                sample = pendingLocation;
+                pendingLocation = null;
+            }
+            if (sample != null) enqueueLocation(sample);
+            mainHandler.postDelayed(this, CAPTURE_INTERVAL_MS);
+        }
+    };
 
     @Override
     public void onCreate() {
         super.onCreate();
+        runningService = this;
         createNotificationChannel();
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        queueDb = new FieldTrackingQueueDb(this);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (intent != null) {
             sessionId = intent.getIntExtra("session_id", 0);
             apiBaseUrl = intent.getStringExtra("api_base_url");
             accessToken = intent.getStringExtra("access_token");
+            refreshToken = intent.getStringExtra("refresh_token");
+            prefs.edit()
+                .putInt("session_id", sessionId)
+                .putString("api_base_url", apiBaseUrl)
+                .putString("access_token", accessToken)
+                .putString("refresh_token", refreshToken)
+                .apply();
+        } else {
+            sessionId = prefs.getInt("session_id", 0);
+            apiBaseUrl = prefs.getString("api_base_url", null);
+            accessToken = prefs.getString("access_token", null);
+            refreshToken = prefs.getString("refresh_token", null);
         }
 
-        PendingIntent openApp = PendingIntent.getActivity(
-            this, 0,
-            new Intent(this, MainActivity.class),
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Rockstar Field Tracking")
-            .setContentText("GPS tracking is active")
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentIntent(openApp)
-            .setOngoing(true)
-            .build();
-        startForeground(1001, notification);
-
-        try {
-            locationManager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER, 30000, 10, this
-            );
-            locationManager.requestLocationUpdates(
-                LocationManager.NETWORK_PROVIDER, 30000, 20, this
-            );
-        } catch (SecurityException ignored) {
-            stopSelf();
+        startForeground(1001, buildNotification(false));
+        if (queueDb.getCount() >= PAUSE_AT_POINTS) {
+            pauseForFullQueue();
+        } else {
+            registerLocationUpdates();
+            mainHandler.removeCallbacks(sampleLocation);
+            mainHandler.post(sampleLocation);
         }
-
-        flushQueue();
+        requestFlush();
         return START_STICKY;
     }
 
     @Override
     public void onLocationChanged(Location location) {
-        if (sessionId <= 0 || apiBaseUrl == null || accessToken == null) return;
+        if (sessionId <= 0 || queueAtCapacity) return;
+        Location candidate = new Location(location);
+        synchronized (locationLock) {
+            if (pendingLocation == null || isMoreAccurate(candidate, pendingLocation)) {
+                pendingLocation = candidate;
+            }
+        }
+    }
+
+    private boolean isMoreAccurate(Location candidate, Location current) {
+        if (!candidate.hasAccuracy()) return !current.hasAccuracy();
+        return !current.hasAccuracy() || candidate.getAccuracy() < current.getAccuracy();
+    }
+
+    private void enqueueLocation(Location location) {
         long capturedAt = location.getTime() > 0 ? location.getTime() : System.currentTimeMillis();
         String devicePointId = sessionId + "-" + capturedAt;
         JSONObject point = new JSONObject();
@@ -93,60 +147,306 @@ public class FieldTrackingService extends Service implements LocationListener {
             point.put("heading_degrees", location.hasBearing() ? location.getBearing() : JSONObject.NULL);
             point.put("captured_at", new java.util.Date(capturedAt).toInstant().toString());
             point.put("device_point_id", devicePointId);
-            enqueuePoint(point);
-        } catch (Exception ignored) {
+        } catch (Exception error) {
+            android.util.Log.e("FieldTracking", "Unable to serialize a GPS point.", error);
             return;
         }
-        flushQueue();
+
+        queueExecutor.execute(() -> {
+            try {
+                if (!queueDb.enqueue(point, MAX_QUEUED_POINTS)) {
+                    pauseForFullQueue();
+                    return;
+                }
+                if (queueDb.getCount() >= PAUSE_AT_POINTS) pauseForFullQueue();
+                flushQueue();
+            } catch (RuntimeException error) {
+                android.util.Log.e("FieldTracking", "Unable to persist a GPS point.", error);
+                updateNotification(true);
+            }
+        });
     }
 
-    private void enqueuePoint(JSONObject point) {
-        SharedPreferences prefs = getSharedPreferences("field_tracking", MODE_PRIVATE);
+    private void registerLocationUpdates() {
+        if (locationManager == null || locationUpdatesRegistered || queueAtCapacity) return;
         try {
-            String existing = prefs.getString(QUEUE_KEY, "[]");
-            JSONArray queue = new JSONArray(existing);
-            queue.put(point);
-            prefs.edit().putString(QUEUE_KEY, queue.toString()).apply();
-        } catch (Exception ignored) {
+            locationManager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER, CAPTURE_INTERVAL_MS, 10, this
+            );
+            locationManager.requestLocationUpdates(
+                LocationManager.NETWORK_PROVIDER, CAPTURE_INTERVAL_MS, 20, this
+            );
+            locationUpdatesRegistered = true;
+        } catch (SecurityException error) {
+            android.util.Log.e("FieldTracking", "Location permission is unavailable.", error);
+            updateNotification(true);
         }
+    }
+
+    private void pauseLocationUpdates() {
+        if (locationManager != null && locationUpdatesRegistered) {
+            locationManager.removeUpdates(this);
+        }
+        locationUpdatesRegistered = false;
+        mainHandler.removeCallbacks(sampleLocation);
+    }
+
+    private void pauseForFullQueue() {
+        queueAtCapacity = true;
+        mainHandler.post(() -> {
+            pauseLocationUpdates();
+            updateNotification(true);
+        });
+    }
+
+    private void resumeAfterDrain() {
+        if (!queueAtCapacity || queueDb.getCount() >= PAUSE_AT_POINTS) return;
+        queueAtCapacity = false;
+        mainHandler.post(() -> {
+            registerLocationUpdates();
+            mainHandler.removeCallbacks(sampleLocation);
+            mainHandler.post(sampleLocation);
+            updateNotification(false);
+        });
+    }
+
+    private void requestFlush() {
+        queueExecutor.execute(this::flushQueue);
     }
 
     private void flushQueue() {
-        new Thread(() -> {
-            SharedPreferences prefs = getSharedPreferences("field_tracking", MODE_PRIVATE);
-            try {
-                JSONArray queue = new JSONArray(prefs.getString(QUEUE_KEY, "[]"));
-                if (queue.length() == 0) return;
-                JSONObject payload = new JSONObject();
-                JSONArray points = new JSONArray();
-                for (int i = 0; i < queue.length(); i++) points.put(queue.getJSONObject(i));
-                payload.put("points", points);
-
-                URL url = new URL(apiBaseUrl.replaceAll("/+$", "") + "/api/field-tracking/points");
-                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-                connection.setRequestMethod("POST");
-                connection.setRequestProperty("Authorization", "Bearer " + accessToken);
-                connection.setRequestProperty("Content-Type", "application/json");
-                connection.setConnectTimeout(15000);
-                connection.setReadTimeout(15000);
-                connection.setDoOutput(true);
-                byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream output = connection.getOutputStream()) {
-                    output.write(body);
-                }
-                int code = connection.getResponseCode();
-                if (code >= 200 && code < 300) {
-                    prefs.edit().putString(QUEUE_KEY, "[]").apply();
-                } else {
-                    BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8)
-                    );
-                    reader.close();
-                }
-                connection.disconnect();
-            } catch (Exception ignored) {
+        if (System.currentTimeMillis() < retryAtMillis) return;
+        List<FieldTrackingQueueDb.QueueItem> batch = queueDb.getBatch(UPLOAD_BATCH_SIZE);
+        if (batch.isEmpty()) {
+            resumeAfterDrain();
+            return;
+        }
+        try {
+            if (!uploadBatch(batch)) {
+                scheduleRetry();
+                return;
             }
-        }).start();
+            queueDb.deleteThrough(batch.get(batch.size() - 1).id);
+            retryAttempts = 0;
+            retryAtMillis = 0;
+            resumeAfterDrain();
+            queueExecutor.execute(this::flushQueue);
+        } catch (Exception error) {
+            android.util.Log.e("FieldTracking", "GPS batch upload failed.", error);
+            scheduleRetry();
+        }
+    }
+
+    private boolean uploadBatch(List<FieldTrackingQueueDb.QueueItem> batch) throws Exception {
+        JSONObject payload = new JSONObject();
+        JSONArray points = new JSONArray();
+        for (FieldTrackingQueueDb.QueueItem item : batch) {
+            points.put(new JSONObject(item.payload));
+        }
+        payload.put("points", points);
+        int responseCode = postJson(
+            getApiUrl("/field-tracking/points"),
+            payload.toString(),
+            accessToken
+        );
+        if (responseCode == HttpURLConnection.HTTP_UNAUTHORIZED && refreshAccessToken()) {
+            responseCode = postJson(
+                getApiUrl("/field-tracking/points"),
+                payload.toString(),
+                accessToken
+            );
+        }
+        return responseCode >= 200 && responseCode < 300;
+    }
+
+    private int postJson(String endpoint, String body, String token) throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(endpoint).openConnection();
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            connection.setDoOutput(true);
+            byte[] data = body.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(data);
+            }
+            int code = connection.getResponseCode();
+            InputStream responseStream = code >= 400
+                ? connection.getErrorStream()
+                : connection.getInputStream();
+            if (responseStream != null) {
+                try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(responseStream, StandardCharsets.UTF_8)
+                )) {
+                    while (reader.readLine() != null) {
+                    }
+                }
+            }
+            return code;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private boolean refreshAccessToken() {
+        if (refreshToken == null || refreshToken.isEmpty()) return false;
+        HttpURLConnection connection = null;
+        try {
+            JSONObject body = new JSONObject();
+            body.put("refreshToken", refreshToken);
+            connection = (HttpURLConnection) new URL(
+                getApiUrl("/auth/refresh")
+            ).openConnection();
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            connection.setDoOutput(true);
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (connection.getResponseCode() < 200 || connection.getResponseCode() >= 300) {
+                return false;
+            }
+            String rotatedCookie = connection.getHeaderField("Set-Cookie");
+            if (rotatedCookie != null) {
+                URL apiUrl = new URL(apiBaseUrl);
+                String origin = apiUrl.getProtocol() + "://" + apiUrl.getAuthority();
+                CookieManager cookieManager = CookieManager.getInstance();
+                cookieManager.setCookie(origin, rotatedCookie);
+                cookieManager.flush();
+            }
+            JSONObject response;
+            try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8)
+            )) {
+                StringBuilder content = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) content.append(line);
+                response = new JSONObject(content.toString());
+            }
+            JSONObject data = response.optJSONObject("data");
+            if (data == null) return false;
+            String nextAccessToken = data.optString("accessToken", "");
+            String nextRefreshToken = data.optString("refreshToken", "");
+            if (nextAccessToken.isEmpty() || nextRefreshToken.isEmpty()) return false;
+            accessToken = nextAccessToken;
+            refreshToken = nextRefreshToken;
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putString("access_token", accessToken)
+                .putString("refresh_token", refreshToken)
+                .apply();
+            return true;
+        } catch (Exception error) {
+            android.util.Log.e("FieldTracking", "Access token refresh failed.", error);
+            return false;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private String getApiUrl(String path) {
+        String base = apiBaseUrl.replaceAll("/+$", "");
+        return base.matches("(?i).*/api$")
+            ? base + path
+            : base + "/api" + path;
+    }
+
+    private void scheduleRetry() {
+        retryAttempts = Math.min(retryAttempts + 1, 8);
+        long delaySeconds = Math.min(300, 1L << retryAttempts);
+        retryAtMillis = System.currentTimeMillis() + delaySeconds * 1000;
+        queueExecutor.schedule(this::flushQueue, delaySeconds, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    public void flushBeforeStop(FlushCallback callback) {
+        mainHandler.post(() -> {
+            pauseLocationUpdates();
+            Location sample;
+            synchronized (locationLock) {
+                sample = pendingLocation;
+                pendingLocation = null;
+            }
+            if (sample != null) enqueueLocation(sample);
+            queueExecutor.execute(() -> flushQueueFully(callback));
+        });
+    }
+
+    private void flushQueueFully(FlushCallback callback) {
+        try {
+            while (true) {
+                List<FieldTrackingQueueDb.QueueItem> batch = queueDb.getBatch(UPLOAD_BATCH_SIZE);
+                if (batch.isEmpty()) {
+                    mainHandler.post(() -> callback.onComplete(true));
+                    return;
+                }
+                if (!uploadBatch(batch)) {
+                    mainHandler.post(() -> {
+                        resumeLocationUpdates();
+                        callback.onComplete(false);
+                    });
+                    return;
+                }
+                queueDb.deleteThrough(batch.get(batch.size() - 1).id);
+            }
+        } catch (Exception error) {
+            android.util.Log.e("FieldTracking", "Unable to flush GPS points before stopping.", error);
+            mainHandler.post(() -> {
+                resumeLocationUpdates();
+                callback.onComplete(false);
+            });
+        }
+    }
+
+    public void resumeLocationUpdates() {
+        if (queueDb.getCount() >= MAX_QUEUED_POINTS) {
+            pauseForFullQueue();
+            return;
+        }
+        queueAtCapacity = false;
+        registerLocationUpdates();
+        mainHandler.removeCallbacks(sampleLocation);
+        mainHandler.post(sampleLocation);
+        updateNotification(false);
+    }
+
+    public static void flushRunningService(FlushCallback callback) {
+        FieldTrackingService service = runningService;
+        if (service == null) {
+            callback.onComplete(false);
+            return;
+        }
+        service.flushBeforeStop(callback);
+    }
+
+    public static void resumeRunningService() {
+        FieldTrackingService service = runningService;
+        if (service != null) service.resumeLocationUpdates();
+    }
+
+    private Notification buildNotification(boolean paused) {
+        PendingIntent openApp = PendingIntent.getActivity(
+            this, 0,
+            new Intent(this, MainActivity.class),
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Rockstar Field Tracking")
+            .setContentText(paused
+                ? "Tracking paused: offline location queue is full"
+                : "GPS tracking is active")
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .build();
+    }
+
+    private void updateNotification(boolean paused) {
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (manager != null) manager.notify(1001, buildNotification(paused));
     }
 
     private void createNotificationChannel() {
@@ -162,7 +462,10 @@ public class FieldTrackingService extends Service implements LocationListener {
 
     @Override
     public void onDestroy() {
+        pauseLocationUpdates();
         if (locationManager != null) locationManager.removeUpdates(this);
+        if (runningService == this) runningService = null;
+        queueExecutor.shutdown();
         super.onDestroy();
     }
 

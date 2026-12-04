@@ -5,14 +5,13 @@ import L from "leaflet";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Camera, CameraDirection } from "@capacitor/camera";
 import { Check, Search } from "lucide-react";
-import { getAccessToken } from "../../auth/api/auth.api";
+import { getAccessToken, getRefreshToken } from "../../auth/api/auth.api";
 import { env } from "../../../config/env";
 import { useAuthContext } from "../../../contexts/useAuthContext";
 import {
   createFieldLead,
   discardFieldLeadPhoto,
-  getAdminLive,
-  getAdminActiveStatus,
+  getAdminLiveDashboard,
   getAdminEmployees,
   getDailyTrackingMap,
   getTrackingStatus,
@@ -21,8 +20,10 @@ import {
   uploadGpsPoint,
   type FieldLead,
   type DailyTrackingMap,
+  type DailyTrackingDelta,
   type DailyTrackingStop,
   type DailyTrackingSummary,
+  type DailyTrackingSession,
   type LiveEmployee,
   type TrackingEmployee,
   type TrackingSession,
@@ -50,8 +51,10 @@ function getErrorMessage(reason: unknown, fallback: string) {
 }
 
 const FieldTrackingNative = registerPlugin<{
-  start(options: { sessionId: number; apiBaseUrl: string; accessToken: string }): Promise<{ started: boolean }>;
+  start(options: { sessionId: number; apiBaseUrl: string; accessToken: string; refreshToken: string }): Promise<{ started: boolean }>;
   stop(): Promise<{ stopped: boolean }>;
+  flushBeforeStop(): Promise<{ flushed: boolean }>;
+  resume(): Promise<{ resumed: boolean }>;
   openAppSettings(): Promise<void>;
 }>("FieldTracking");
 
@@ -115,10 +118,184 @@ function downloadDailyTrackingReport(
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+function getGoogleMapsLink(latitude: number, longitude: number) {
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+
+  if (
+    !Number.isFinite(lat) ||
+    lat < -90 ||
+    lat > 90 ||
+    !Number.isFinite(lng) ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return null;
+  }
+
+  return `https://www.google.com/maps?q=${lat},${lng}`;
+}
+
 function getLeadTitle(lead: FieldLead) {
   if (lead.lead_type === "project") return lead.site_name || lead.lead_name;
   if (lead.retail_type === "dealer") return lead.dealer_name || lead.lead_name;
   return lead.shop_name || lead.lead_name;
+}
+
+function compareTrackingIds(left: number | string, right: number | string) {
+  const leftId = BigInt(left);
+  const rightId = BigInt(right);
+  return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+}
+
+function calculateDailySummary(employee: DailyTrackingMap["employees"][number], date: string): DailyTrackingSummary {
+  const dayStart = new Date(`${date}T00:00:00.000Z`).getTime();
+  const dayEnd = dayStart + 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  let activeSessionCount = 0;
+  let trackingDurationSeconds = 0;
+  let distanceMeters = 0;
+  let travelSeconds = 0;
+  let firstStartedAt: number | null = null;
+  let lastEndedAt: number | null = null;
+  let stopCount = 0;
+  let stopDurationSeconds = 0;
+  let leadCount = 0;
+
+  for (const session of employee.sessions) {
+    const started = Math.max(new Date(session.started_at).getTime(), dayStart);
+    const sessionEnd = new Date(session.ended_at || session.expires_at).getTime();
+    const ended = Math.min(sessionEnd, dayEnd, now);
+    trackingDurationSeconds += Number.isFinite(started) && Number.isFinite(ended)
+      ? Math.max(0, Math.floor((ended - started) / 1000))
+      : 0;
+    if (firstStartedAt === null || started < firstStartedAt) firstStartedAt = started;
+    if (session.status === "active" && !session.ended_at) activeSessionCount += 1;
+    else if (lastEndedAt === null || ended > lastEndedAt) lastEndedAt = ended;
+
+    let previous: DailyTrackingSession["points"][number] | null = null;
+    for (const point of [...session.points].sort((a, b) =>
+      a.captured_at.localeCompare(b.captured_at) || compareTrackingIds(a.id, b.id)
+    )) {
+      const accuracy = point.accuracy_meters == null ? 100 : Number(point.accuracy_meters);
+      if (accuracy > 100) continue;
+      if (previous) {
+        const toRadians = (value: number) => value * Math.PI / 180;
+        const dLat = toRadians(Number(point.latitude) - Number(previous.latitude));
+        const dLng = toRadians(Number(point.longitude) - Number(previous.longitude));
+        const lat1 = toRadians(Number(previous.latitude));
+        const lat2 = toRadians(Number(point.latitude));
+        const haversine = Math.sin(dLat / 2) ** 2 +
+          Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+        const segment = 2 * 6371000 * Math.asin(Math.sqrt(haversine));
+        const elapsed = (
+          new Date(point.captured_at).getTime() - new Date(previous.captured_at).getTime()
+        ) / 1000;
+        if (segment >= 5 && segment <= 250 && elapsed > 0 && elapsed <= 15 * 60) {
+          distanceMeters += segment;
+          travelSeconds += elapsed;
+        }
+      }
+      previous = point;
+    }
+
+    stopCount += session.stops.length;
+    stopDurationSeconds += session.stops.reduce(
+      (total, stop) => total + Number(stop.day_duration_seconds || 0),
+      0
+    );
+    leadCount += session.leads.length;
+  }
+
+  return {
+    employee_id: employee.employee_id,
+    employee_name: employee.employee_name,
+    employee_code: employee.employee_code,
+    tracking_date: date,
+    session_count: employee.sessions.length,
+    active_session_count: activeSessionCount,
+    status: activeSessionCount ? "active" : "stopped",
+    started_at: firstStartedAt === null ? null : new Date(firstStartedAt).toISOString(),
+    ended_at: activeSessionCount || lastEndedAt === null ? null : new Date(lastEndedAt).toISOString(),
+    tracking_duration_seconds: trackingDurationSeconds,
+    distance_km: Number((distanceMeters / 1000).toFixed(2)),
+    travel_seconds: Math.floor(travelSeconds),
+    stop_count: stopCount,
+    stop_duration_seconds: stopDurationSeconds,
+    lead_count: leadCount,
+  };
+}
+
+function mergeDailyTrackingDelta(current: DailyTrackingMap, delta: DailyTrackingDelta): DailyTrackingMap {
+  const employees = new Map(current.employees.map((employee) => [employee.employee_id, employee]));
+  for (const incomingEmployee of delta.employees) {
+    const existingEmployee = employees.get(incomingEmployee.employee_id);
+    const sessions = new Map(
+      (existingEmployee?.sessions || []).map((session) => [session.session_id, session])
+    );
+    for (const incomingSession of incomingEmployee.sessions) {
+      const existingSession = sessions.get(incomingSession.session_id);
+      const points = new Map(
+        (existingSession?.points || []).map((point) => [String(point.id), point])
+      );
+      for (const point of incomingSession.points) points.set(String(point.id), point);
+      const stops = new Map(
+        (existingSession?.stops || []).map((stop) => [String(stop.id), stop])
+      );
+      for (const stop of incomingSession.stops) stops.set(String(stop.id), stop);
+      const leads = new Map(
+        (existingSession?.leads || []).map((lead) => [String(lead.id), lead])
+      );
+      for (const lead of incomingSession.leads) leads.set(String(lead.id), lead);
+      sessions.set(incomingSession.session_id, {
+        ...existingSession,
+        ...incomingSession,
+        points: [...points.values()].sort((a, b) =>
+          a.captured_at.localeCompare(b.captured_at) || compareTrackingIds(a.id, b.id)
+        ),
+        stops: [...stops.values()].sort((a, b) =>
+          a.started_at.localeCompare(b.started_at) || compareTrackingIds(a.id, b.id)
+        ),
+        leads: [...leads.values()].sort((a, b) =>
+          a.submitted_at.localeCompare(b.submitted_at) || compareTrackingIds(a.id, b.id)
+        ),
+      });
+    }
+    const mergedEmployee: DailyTrackingMap["employees"][number] = {
+      employee_id: incomingEmployee.employee_id,
+      employee_name: incomingEmployee.employee_name,
+      employee_code: incomingEmployee.employee_code,
+      sessions: [...sessions.values()].sort((a, b) =>
+        a.started_at.localeCompare(b.started_at) || compareTrackingIds(a.session_id, b.session_id)
+      ),
+      summary: existingEmployee?.summary || {
+        employee_id: incomingEmployee.employee_id,
+        employee_name: incomingEmployee.employee_name,
+        employee_code: incomingEmployee.employee_code,
+        tracking_date: delta.date,
+        session_count: 0,
+        active_session_count: 0,
+        status: "stopped",
+        started_at: null,
+        ended_at: null,
+        tracking_duration_seconds: 0,
+        distance_km: 0,
+        travel_seconds: 0,
+        stop_count: 0,
+        stop_duration_seconds: 0,
+        lead_count: 0,
+      },
+    };
+    mergedEmployee.summary = calculateDailySummary(mergedEmployee, delta.date);
+    employees.set(mergedEmployee.employee_id, mergedEmployee);
+  }
+  return { date: delta.date, employees: [...employees.values()] };
+}
+
+function isDailyTrackingDelta(
+  data: DailyTrackingMap | DailyTrackingDelta
+): data is DailyTrackingDelta {
+  return "incremental" in data && data.incremental === true;
 }
 
 export default function FieldTrackingPage() {
@@ -171,7 +348,15 @@ export default function FieldTrackingPage() {
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<number[]>([]);
   const [employeeSearch, setEmployeeSearch] = useState("");
   const [employeeStatusFilter, setEmployeeStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [expandedReportEmployeeId, setExpandedReportEmployeeId] = useState<number | null>(null);
+  const [expandedStopId, setExpandedStopId] = useState<string | null>(null);
   const intervalRef = useRef<number | null>(null);
+  const dailyMapSyncRef = useRef<{
+    requestKey: string;
+    pointId: string;
+    updatedAfter: string;
+  } | null>(null);
+  const dailyMapInFlightRef = useRef(false);
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const previousPhotoUploadIdRef = useRef<string | null>(null);
   const cameraRequestIdRef = useRef(0);
@@ -233,6 +418,20 @@ export default function FieldTrackingPage() {
   const refreshEmployeeData = async () => {
     const status = await getTrackingStatus();
     setSession(status.session);
+    if (Capacitor.isNativePlatform() && status.session?.status === "active") {
+      const accessToken = getAccessToken();
+      const refreshToken = getRefreshToken();
+      if (!accessToken) {
+        setError("The Android tracking service cannot resume without an access token. Sign in again.");
+        return;
+      }
+      await FieldTrackingNative.start({
+        sessionId: status.session.id,
+        apiBaseUrl: env.apiBaseUrl,
+        accessToken,
+        refreshToken: refreshToken || "",
+      });
+    }
   };
 
   useEffect(() => {
@@ -261,56 +460,140 @@ export default function FieldTrackingPage() {
   }, [canAdminView]);
 
   useEffect(() => {
-    let active = true;
-    const isToday = selectedDate === new Date().toISOString().slice(0, 10);
-    const loadDailyMap = async () => {
-      try {
-        const data = await getDailyTrackingMap(
-          selectedDate,
-          canAdminView ? selectedEmployeeIds : undefined
-        );
-        if (active) setDailyMapResult({ requestKey: dailyMapRequestKey, data });
-      } catch (reason: unknown) {
-        if (active) {
-          setError(getErrorMessage(reason, "Unable to load daily tracking data."));
-        }
-      }
-    };
-    loadDailyMap();
-    const timer = isToday ? window.setInterval(loadDailyMap, 30000) : null;
-    return () => {
-      active = false;
-      if (timer !== null) window.clearInterval(timer);
-    };
-  }, [selectedDate, selectedEmployeeIds, canAdminView, dailyMapRequestKey]);
-
-  useEffect(() => {
     if (!canAdminView) return;
     let active = true;
-    const loadLivePositions = async () => {
-      try {
-        const hasActiveTracking = await getAdminActiveStatus();
-        if (!active) return;
-        if (!hasActiveTracking) {
-          setLive([]);
-          return;
-        }
-        setLive(await getAdminLive());
-      } catch (reason: unknown) {
-        if (active) {
-          setError(getErrorMessage(reason, "Unable to load live employee locations."));
-        }
+    let timer: number | null = null;
+    let inFlight = false;
+    const schedule = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      if (active && !document.hidden) {
+        timer = window.setTimeout(() => {
+          timer = null;
+          void loadLivePositions();
+        }, livePollDelay);
       }
     };
-    loadLivePositions();
-    const timer = window.setInterval(loadLivePositions, 15000);
+    let livePollDelay = 60000;
+    const loadLivePositions = async () => {
+      if (!active || document.hidden) return;
+      if (inFlight) {
+        schedule();
+        return;
+      }
+      inFlight = true;
+      try {
+        const data = await getAdminLiveDashboard();
+        if (active) {
+          setLive(data.employees);
+          livePollDelay = data.has_active_tracking ? 15000 : 60000;
+        }
+      } catch (reason: unknown) {
+        if (active) setError(getErrorMessage(reason, "Unable to load live employee locations."));
+      } finally {
+        inFlight = false;
+        schedule();
+      }
+    };
+    const handleVisibility = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      if (!document.hidden) void loadLivePositions();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    void loadLivePositions();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [canAdminView]);
 
+  const hasActiveTracking = canAdminView
+    ? live.length > 0
+    : session?.status === "active";
+
+  useEffect(() => {
+    const requestKey = dailyMapRequestKey;
+    if (dailyMapSyncRef.current?.requestKey !== requestKey) {
+      dailyMapSyncRef.current = { requestKey, pointId: "0", updatedAfter: "" };
+    }
+    let active = true;
+    let timer: number | null = null;
+    const isToday = selectedDate === new Date().toISOString().slice(0, 10);
+    const shouldPoll = isToday && hasActiveTracking;
+
+    const schedule = (delay = 30000) => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      if (active && !document.hidden && shouldPoll) {
+        timer = window.setTimeout(() => {
+          timer = null;
+          void loadDailyMap();
+        }, delay);
+      }
+    };
+    const loadDailyMap = async () => {
+      if (!active || document.hidden) return;
+      if (dailyMapInFlightRef.current) {
+        schedule(250);
+        return;
+      }
+      dailyMapInFlightRef.current = true;
+      const syncState = dailyMapSyncRef.current;
+      const sync = syncState?.updatedAfter
+        ? { pointId: syncState.pointId, updatedAfter: syncState.updatedAfter }
+        : undefined;
+      try {
+        const data = await getDailyTrackingMap(
+          selectedDate,
+          canAdminView ? selectedEmployeeIds : undefined,
+          sync
+        );
+        if (!active) return;
+        if (isDailyTrackingDelta(data)) {
+          setDailyMapResult((previous) => previous?.requestKey === requestKey
+            ? { requestKey, data: mergeDailyTrackingDelta(previous.data, data) }
+            : previous);
+        } else {
+          setDailyMapResult({ requestKey, data });
+        }
+        if (dailyMapSyncRef.current?.requestKey === requestKey) {
+          dailyMapSyncRef.current = {
+            requestKey,
+            pointId: data.sync_cursor || "0",
+            updatedAfter: data.sync_at || new Date().toISOString(),
+          };
+        }
+      } catch (reason: unknown) {
+        if (active) setError(getErrorMessage(reason, "Unable to load daily tracking data."));
+      } finally {
+        dailyMapInFlightRef.current = false;
+        schedule();
+      }
+    };
+    const handleVisibility = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      if (!document.hidden) void loadDailyMap();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    void loadDailyMap();
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [
+    selectedDate,
+    selectedEmployeeIds,
+    canAdminView,
+    dailyMapRequestKey,
+    hasActiveTracking,
+  ]);
+
   const captureAndUpload = () => {
+    if (Capacitor.isNativePlatform()) return;
     if (!session || session.status !== "active") return;
     navigator.geolocation.getCurrentPosition(
       async (position) => {
@@ -336,6 +619,7 @@ export default function FieldTrackingPage() {
   };
 
   useEffect(() => {
+    if (Capacitor.isNativePlatform()) return;
     if (session?.status !== "active") {
       if (intervalRef.current) window.clearInterval(intervalRef.current);
       intervalRef.current = null;
@@ -364,17 +648,31 @@ export default function FieldTrackingPage() {
         { enableHighAccuracy: true, timeout: 15000 }
       ));
       const nextSession = await startTracking();
-      setSession(nextSession);
       if (Capacitor.isNativePlatform()) {
         const accessToken = getAccessToken();
-        if (accessToken) {
+        if (!accessToken) {
+          await stopTracking(nextSession.id);
+          throw new Error("The Android tracking service cannot start without an access token. Sign in again.");
+        }
+        try {
           await FieldTrackingNative.start({
             sessionId: nextSession.id,
             apiBaseUrl: env.apiBaseUrl,
             accessToken,
+            refreshToken: getRefreshToken() || "",
           });
+        } catch (nativeError) {
+          try {
+            const stopped = await stopTracking(nextSession.id);
+            setSession(stopped);
+          } catch {
+            setSession(nextSession);
+            throw new Error("Android tracking failed to start, and the server session could not be stopped. Stop tracking manually.");
+          }
+          throw nativeError;
         }
       }
+      setSession(nextSession);
       setNotice("Tracking started.");
     } catch (reason: any) {
       setError(reason?.message || "Unable to start tracking.");
@@ -387,6 +685,7 @@ export default function FieldTrackingPage() {
     if (!session) return;
     setBusy(true);
     try {
+      if (Capacitor.isNativePlatform()) await FieldTrackingNative.flushBeforeStop();
       const stopped = await stopTracking(session.id);
       setSession(stopped);
       if (Capacitor.isNativePlatform()) {
@@ -394,6 +693,11 @@ export default function FieldTrackingPage() {
       }
       setNotice("Tracking stopped.");
     } catch (reason: any) {
+      if (Capacitor.isNativePlatform()) {
+        await FieldTrackingNative.resume().catch((resumeError) => {
+          setError(resumeError?.message || "Tracking could not resume after the stop request failed.");
+        });
+      }
       setError(reason?.response?.data?.message || "Unable to stop tracking.");
     } finally {
       setBusy(false);
@@ -767,11 +1071,29 @@ export default function FieldTrackingPage() {
       setPhotoValidationError(false);
       setUploadProgress(100);
       setNotice("Lead submitted successfully.");
+      const syncState = dailyMapSyncRef.current;
+      const sync = syncState?.requestKey === dailyMapRequestKey && syncState.updatedAfter
+        ? { pointId: syncState.pointId, updatedAfter: syncState.updatedAfter }
+        : undefined;
       const updatedMap = await getDailyTrackingMap(
         selectedDate,
-        canAdminView ? selectedEmployeeIds : undefined
+        canAdminView ? selectedEmployeeIds : undefined,
+        sync
       );
-      setDailyMapResult({ requestKey: dailyMapRequestKey, data: updatedMap });
+      if (isDailyTrackingDelta(updatedMap)) {
+        setDailyMapResult((previous) => previous?.requestKey === dailyMapRequestKey
+          ? { requestKey: dailyMapRequestKey, data: mergeDailyTrackingDelta(previous.data, updatedMap) }
+          : previous);
+      } else {
+        setDailyMapResult({ requestKey: dailyMapRequestKey, data: updatedMap });
+      }
+      if (dailyMapSyncRef.current?.requestKey === dailyMapRequestKey) {
+        dailyMapSyncRef.current = {
+          requestKey: dailyMapRequestKey,
+          pointId: updatedMap.sync_cursor || "0",
+          updatedAfter: updatedMap.sync_at || new Date().toISOString(),
+        };
+      }
     } catch (reason: any) {
       setError(reason?.response?.data?.message || reason?.message || "Unable to submit lead.");
     } finally {
@@ -1041,7 +1363,19 @@ export default function FieldTrackingPage() {
                   Duration: {formatDuration(Number(stop.duration_seconds) || 0)}<br />
                   Start: {new Date(stop.started_at).toLocaleString()}<br />
                   End: {stop.ended_at ? new Date(stop.ended_at).toLocaleString() : "Ongoing"}<br />
-                  Location: {Number(stop.latitude).toFixed(6)}, {Number(stop.longitude).toFixed(6)}
+                 
+<a
+  href={getGoogleMapsLink(Number(stop.latitude), Number(stop.longitude)) || "#"}
+  target="_blank"
+  rel="noopener noreferrer"
+  onClick={(event) => {
+    if (!getGoogleMapsLink(Number(stop.latitude), Number(stop.longitude))) {
+      event.preventDefault();
+    }
+  }}
+>
+  Open in Google Maps
+</a>
                 </Popup>
               </Marker>
             )
@@ -1068,7 +1402,23 @@ export default function FieldTrackingPage() {
                   Employee: {lead.employee_name || "Employee"}<br />
                   Contact: {lead.phone || "-"}<br />
                   Created: {new Date(lead.submitted_at).toLocaleString()}<br />
-                  Location: {Number(lead.latitude).toFixed(6)}, {Number(lead.longitude).toFixed(6)}<br />
+                
+<div>
+  <strong>Location</strong>
+  <div>
+    <a
+      href={getGoogleMapsLink(
+        Number(lead.latitude),
+        Number(lead.longitude)
+      ) || "#"}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      Open in Google Maps
+    </a>
+  </div>
+</div>
+
                   Status: {lead.status}<br />
                   Conversion: {lead.status === "converted" ? "Converted" : "Not converted"}
                 </Popup>
@@ -1092,7 +1442,21 @@ export default function FieldTrackingPage() {
               <div><dt>Employee</dt><dd>{selectedLead.employee_name || "-"}</dd></div>
               <div><dt>Contact</dt><dd>{selectedLead.phone || "-"}</dd></div>
               <div><dt>Created</dt><dd>{new Date(selectedLead.submitted_at).toLocaleString()}</dd></div>
-              <div><dt>Coordinates</dt><dd>{Number(selectedLead.latitude).toFixed(6)}, {Number(selectedLead.longitude).toFixed(6)}</dd></div>
+              <div>
+  <dt>Location</dt>
+  <dd>
+    <a
+      href={getGoogleMapsLink(
+        Number(selectedLead.latitude),
+        Number(selectedLead.longitude)
+      ) || "#"}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      Open in Google Maps
+    </a>
+  </dd>
+</div>
               <div><dt>Lead status</dt><dd>{selectedLead.status}</dd></div>
               <div><dt>Conversion status</dt><dd>{selectedLead.status === "converted" ? "Converted" : "Not converted"}</dd></div>
               <div><dt>Lead type</dt><dd>{selectedLead.lead_type ? String(selectedLead.lead_type).toUpperCase() : "RETAIL"}</dd></div>
@@ -1182,6 +1546,38 @@ export default function FieldTrackingPage() {
             </tbody>
           </table>
         </div>
+        <div className="ft-mobile-cards">
+          {reportRows.map((row) => {
+            const expanded = expandedReportEmployeeId === row.employee_id;
+            return (
+              <button
+                className={`ft-mobile-card${expanded ? " is-expanded" : ""}`}
+                type="button"
+                key={row.employee_id}
+                aria-expanded={expanded}
+                onClick={() => setExpandedReportEmployeeId(expanded ? null : row.employee_id)}
+              >
+                <span className="ft-mobile-card-primary">
+                  {row.employee_name || "-"}{row.employee_code ? ` (${row.employee_code})` : ""}
+                </span>
+                <span className="ft-mobile-card-summary">
+                  <span><strong>Tracking date</strong>{new Date(`${row.tracking_date}T00:00:00`).toLocaleDateString()}</span>
+                  <span><strong>Number of stops</strong>{row.stop_count}</span>
+                </span>
+                {expanded && (
+                  <span className="ft-mobile-card-details">
+                    <span><strong>Start time</strong>{row.started_at ? new Date(row.started_at).toLocaleTimeString() : "-"}</span>
+                    <span><strong>End time</strong>{row.ended_at ? new Date(row.ended_at).toLocaleTimeString() : "-"}</span>
+                    <span><strong>Total duration</strong>{formatDuration(row.tracking_duration_seconds)}</span>
+                    <span><strong>Stop duration</strong>{formatDuration(row.stop_duration_seconds)}</span>
+                    <span><strong>Leads</strong>{row.lead_count}</span>
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {!reportRows.length && <p className="ft-mobile-empty">No tracking data found for this date.</p>}
+        </div>
       </section>
 
       {dailyStops.length > 0 && (
@@ -1191,19 +1587,66 @@ export default function FieldTrackingPage() {
             <table className="ft-table">
               <thead><tr>{canAdminView && <th>Employee</th>}<th>Stop #</th><th>Stop date</th><th>Start</th><th>End</th><th>Duration</th><th>Location</th></tr></thead>
               <tbody>
-                {dailyStops.map((stop) => (
-                  <tr key={`${stop.employee_id}-${stop.id}`}>
-                    {canAdminView && <td>{stop.employee_name || "-"}</td>}
-                    <td>{stop.stop_number}</td>
-                    <td>{new Date(`${new Date(stop.started_at).toISOString().slice(0, 10)}T00:00:00`).toLocaleDateString()}</td>
-                    <td>{new Date(stop.started_at).toLocaleTimeString()}</td>
-                    <td>{stop.ended_at ? new Date(stop.ended_at).toLocaleTimeString() : "-"}</td>
-                    <td>{formatDuration(Number(stop.duration_seconds) || 0)}</td>
-                    <td>{Number(stop.latitude).toFixed(6)}, {Number(stop.longitude).toFixed(6)}</td>
-                  </tr>
-                ))}
+                {dailyStops.map((stop) => {
+                  const locationUrl = stop.latitude == null || stop.longitude == null
+                    ? null
+                    : getGoogleMapsLink(Number(stop.latitude), Number(stop.longitude));
+                  return (
+                    <tr key={`${stop.employee_id}-${stop.id}`}>
+                      {canAdminView && <td>{stop.employee_name || "-"}</td>}
+                      <td>{stop.stop_number}</td>
+                      <td>{new Date(`${new Date(stop.started_at).toISOString().slice(0, 10)}T00:00:00`).toLocaleDateString()}</td>
+                      <td>{new Date(stop.started_at).toLocaleTimeString()}</td>
+                      <td>{stop.ended_at ? new Date(stop.ended_at).toLocaleTimeString() : "-"}</td>
+                      <td>{formatDuration(Number(stop.duration_seconds) || 0)}</td>
+                      <td>
+                        {locationUrl
+                          ? <a href={locationUrl} target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
+                          : "-"}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+          </div>
+          <div className="ft-mobile-cards">
+            {dailyStops.map((stop) => {
+              const id = `${stop.employee_id}-${stop.id}`;
+              const expanded = expandedStopId === id;
+              const locationUrl = stop.latitude == null || stop.longitude == null
+                ? null
+                : getGoogleMapsLink(Number(stop.latitude), Number(stop.longitude));
+              return (
+                <div className={`ft-mobile-card${expanded ? " is-expanded" : ""}`} key={id}>
+                  <button
+                    className="ft-mobile-card-toggle"
+                    type="button"
+                    aria-expanded={expanded}
+                    onClick={() => setExpandedStopId(expanded ? null : id)}
+                  >
+                    <span className="ft-mobile-card-primary">{stop.employee_name || "-"}</span>
+                    <span className="ft-mobile-card-summary">
+                      <span><strong>Stop number</strong>{stop.stop_number}</span>
+                      <span><strong>Stop date</strong>{new Date(`${new Date(stop.started_at).toISOString().slice(0, 10)}T00:00:00`).toLocaleDateString()}</span>
+                    </span>
+                  </button>
+                  {expanded && (
+                    <span className="ft-mobile-card-details">
+                      <span><strong>Start time</strong>{new Date(stop.started_at).toLocaleTimeString()}</span>
+                      <span><strong>End time</strong>{stop.ended_at ? new Date(stop.ended_at).toLocaleTimeString() : "-"}</span>
+                      <span><strong>Stop duration</strong>{formatDuration(Number(stop.duration_seconds) || 0)}</span>
+                      <span>
+                        <strong>Location</strong>
+                        {locationUrl
+                          ? <a href={locationUrl} target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
+                          : "-"}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

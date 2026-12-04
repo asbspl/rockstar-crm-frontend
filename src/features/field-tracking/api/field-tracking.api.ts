@@ -20,6 +20,7 @@ export interface FieldLead {
   phone: string | null;
   email: string | null;
   address: string | null;
+  area_name?: string | null;
   latitude: number;
   longitude: number;
   gps_accuracy_meters: number;
@@ -60,6 +61,7 @@ export interface DailyTrackingStop {
   duration_seconds: number;
   day_duration_seconds: number;
   started_on_date: boolean;
+  area_name?: string | null;
 }
 
 export interface DailyTrackingSummary {
@@ -105,6 +107,27 @@ export interface DailyTrackingEmployee {
 export interface DailyTrackingMap {
   date: string;
   employees: DailyTrackingEmployee[];
+  sync_cursor?: string;
+  sync_at?: string;
+}
+
+export interface DailyTrackingDeltaSession extends Omit<DailyTrackingSession, "points" | "stops" | "leads"> {
+  points: TrackingPoint[];
+  stops: DailyTrackingStop[];
+  leads: FieldLead[];
+}
+
+export interface DailyTrackingDelta {
+  date: string;
+  incremental: true;
+  employees: Array<{
+    employee_id: number;
+    employee_name: string;
+    employee_code: string;
+    sessions: DailyTrackingDeltaSession[];
+  }>;
+  sync_cursor: string;
+  sync_at: string;
 }
 
 export interface LiveEmployee {
@@ -118,6 +141,11 @@ export interface LiveEmployee {
   captured_at: string | null;
   status: string;
   stops: Array<{ latitude: number; longitude: number; started_at: string; ended_at: string | null; duration_seconds: number }>;
+}
+
+export interface AdminLiveDashboard {
+  has_active_tracking: boolean;
+  employees: LiveEmployee[];
 }
 
 export interface TrackingEmployee {
@@ -169,15 +197,31 @@ export async function getTrackingHistory(params?: { start_date?: string; end_dat
   return response.data.data.sessions;
 }
 
-export async function getDailyTrackingMap(date: string, employeeIds?: number[]) {
-  const response = await apiClient.get<ApiResponse<DailyTrackingMap>>(
+export async function getDailyTrackingMap(
+  date: string,
+  employeeIds?: number[],
+  sync?: { pointId: string; updatedAfter: string }
+) {
+  const response = await apiClient.get<ApiResponse<DailyTrackingMap | DailyTrackingDelta>>(
     "/api/field-tracking/daily-map",
     {
       params: {
         date,
         ...(employeeIds?.length ? { employee_ids: employeeIds.join(",") } : {}),
+        ...(sync ? {
+          since_point_id: sync.pointId,
+          updated_after: sync.updatedAfter,
+        } : {}),
       },
     }
+  );
+  return response.data.data;
+}
+
+export async function getAdminLiveDashboard(employeeIds?: number[]) {
+  const response = await apiClient.get<ApiResponse<AdminLiveDashboard>>(
+    "/api/field-tracking/admin/live-dashboard",
+    { params: employeeIds?.length ? { employee_ids: employeeIds.join(",") } : undefined }
   );
   return response.data.data;
 }

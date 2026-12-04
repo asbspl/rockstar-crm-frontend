@@ -18,6 +18,7 @@ public class FieldTrackingPlugin extends Plugin {
         Integer sessionId = call.getInt("sessionId");
         String apiBaseUrl = call.getString("apiBaseUrl");
         String accessToken = call.getString("accessToken");
+        String refreshToken = call.getString("refreshToken");
         if (sessionId == null || apiBaseUrl == null || accessToken == null) {
             call.reject("sessionId, apiBaseUrl, and accessToken are required.");
             return;
@@ -27,6 +28,7 @@ public class FieldTrackingPlugin extends Plugin {
         intent.putExtra("session_id", sessionId);
         intent.putExtra("api_base_url", apiBaseUrl);
         intent.putExtra("access_token", accessToken);
+        intent.putExtra("refresh_token", refreshToken);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getContext().startForegroundService(intent);
         } else {
@@ -43,6 +45,27 @@ public class FieldTrackingPlugin extends Plugin {
         getContext().stopService(new Intent(getContext(), FieldTrackingService.class));
         JSObject result = new JSObject();
         result.put("stopped", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void flushBeforeStop(PluginCall call) {
+        FieldTrackingService.flushRunningService((flushed) -> {
+            if (!flushed) {
+                call.reject("GPS points are still queued. Tracking remains active; reconnect and retry stopping.");
+                return;
+            }
+            JSObject result = new JSObject();
+            result.put("flushed", true);
+            call.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void resume(PluginCall call) {
+        FieldTrackingService.resumeRunningService();
+        JSObject result = new JSObject();
+        result.put("resumed", true);
         call.resolve(result);
     }
 
