@@ -405,6 +405,14 @@
     border-radius: 50%;
 }
 
+.ft-route-status {
+    display: grid;
+    gap: 4px;
+    margin: 0 0 12px;
+    color: #475569;
+    font-size: 13px;
+}
+
 .ft-lead-marker {
     background: transparent;
     border: 0;

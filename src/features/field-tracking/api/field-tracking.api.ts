@@ -47,7 +47,10 @@ export interface TrackingPoint {
   latitude: number;
   longitude: number;
   accuracy_meters: number | null;
+  speed_mps?: number | null;
+  heading_degrees?: number | null;
   captured_at: string;
+  device_point_id?: string | null;
 }
 
 export interface DailyTrackingStop {
@@ -109,6 +112,33 @@ export interface DailyTrackingMap {
   employees: DailyTrackingEmployee[];
   sync_cursor?: string;
   sync_at?: string;
+}
+
+export interface MatchedRouteSession {
+  session_id: number;
+  match_status:
+    | "matched"
+    | "partial_match"
+    | "insufficient_points"
+    | "matching_failed"
+    | "low_confidence"
+    | "rate_limited";
+  route_geometry: {
+    type: "MultiLineString";
+    coordinates: number[][][];
+  } | null;
+  match_confidence: number | null;
+  matched_point_count: number;
+}
+
+export interface DailyMatchedRoutes {
+  date: string;
+  employees: Array<{
+    employee_id: number;
+    employee_name: string;
+    employee_code: string;
+    sessions: MatchedRouteSession[];
+  }>;
 }
 
 export interface DailyTrackingDeltaSession extends Omit<DailyTrackingSession, "points" | "stops" | "leads"> {
@@ -215,6 +245,24 @@ export async function getDailyTrackingMap(
       },
     }
   );
+  return response.data.data;
+}
+export async function getDailyMatchedRoutes(
+  date: string,
+  employeeIds?: number[]
+) {
+  const response = await apiClient.get<ApiResponse<DailyMatchedRoutes>>(
+    "/api/field-tracking/daily-map/matched-routes",
+    {
+      params: {
+        date,
+        ...(employeeIds?.length
+          ? { employee_ids: employeeIds.join(",") }
+          : {}),
+      },
+    }
+  );
+
   return response.data.data;
 }
 

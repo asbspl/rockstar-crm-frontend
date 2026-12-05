@@ -9,11 +9,13 @@ import android.database.sqlite.SQLiteOpenHelper;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 final class FieldTrackingQueueDb extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "field_tracking_queue.db";
-    private static final int DATABASE_VERSION = 1;
+    private static final int DATABASE_VERSION = 2;
     private static final String TABLE_NAME = "queued_points";
 
     static final class QueueItem {
@@ -34,18 +36,74 @@ final class FieldTrackingQueueDb extends SQLiteOpenHelper {
     public void onCreate(SQLiteDatabase database) {
         database.execSQL(
             "CREATE TABLE " + TABLE_NAME +
-            " (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL)"
+            " (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, device_point_id TEXT)"
         );
+        createDevicePointIndex(database);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
+        if (oldVersion < 2) {
+            database.execSQL("ALTER TABLE " + TABLE_NAME + " ADD COLUMN device_point_id TEXT");
+            List<QueueItem> queuedItems = new ArrayList<>();
+            try (Cursor cursor = database.rawQuery(
+                "SELECT id, payload FROM " + TABLE_NAME + " ORDER BY id", null
+            )) {
+                while (cursor.moveToNext()) {
+                    queuedItems.add(new QueueItem(cursor.getLong(0), cursor.getString(1)));
+                }
+            }
+
+            Set<String> seenPointIds = new HashSet<>();
+            for (QueueItem item : queuedItems) {
+                try {
+                    String pointId = new JSONObject(item.payload).optString("device_point_id", "");
+                    if (pointId.isEmpty()) continue;
+                    if (!seenPointIds.add(pointId)) {
+                        database.delete(TABLE_NAME, "id = ?", new String[] { String.valueOf(item.id) });
+                        continue;
+                    }
+                    ContentValues values = new ContentValues();
+                    values.put("device_point_id", pointId);
+                    database.update(
+                        TABLE_NAME,
+                        values,
+                        "id = ?",
+                        new String[] { String.valueOf(item.id) }
+                    );
+                } catch (Exception error) {
+                    throw new IllegalStateException("Unable to migrate queued GPS point IDs.", error);
+                }
+            }
+            createDevicePointIndex(database);
+        }
+    }
+
+    private static void createDevicePointIndex(SQLiteDatabase database) {
+        database.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS queued_points_device_point_id_unique " +
+            "ON " + TABLE_NAME + "(device_point_id) " +
+            "WHERE device_point_id IS NOT NULL AND device_point_id != ''"
+        );
     }
 
     synchronized boolean enqueue(JSONObject point, int maximumSize) {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
+            String pointId = point.optString("device_point_id", "");
+            if (!pointId.isEmpty()) {
+                try (Cursor cursor = database.rawQuery(
+                    "SELECT 1 FROM " + TABLE_NAME + " WHERE device_point_id = ? LIMIT 1",
+                    new String[] { pointId }
+                )) {
+                    if (cursor.moveToFirst()) {
+                        database.setTransactionSuccessful();
+                        return true;
+                    }
+                }
+            }
+
             int count;
             try (Cursor cursor = database.rawQuery(
                 "SELECT COUNT(*) FROM " + TABLE_NAME, null
@@ -56,6 +114,7 @@ final class FieldTrackingQueueDb extends SQLiteOpenHelper {
 
             ContentValues values = new ContentValues();
             values.put("payload", point.toString());
+            if (!pointId.isEmpty()) values.put("device_point_id", pointId);
             if (database.insertOrThrow(TABLE_NAME, null, values) < 0) {
                 throw new IllegalStateException("The GPS point could not be queued.");
             }

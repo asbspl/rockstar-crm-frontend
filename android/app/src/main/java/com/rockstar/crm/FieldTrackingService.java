@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.webkit.CookieManager;
 
 import androidx.core.app.NotificationCompat;
@@ -36,7 +37,13 @@ import java.util.concurrent.Executors;
 public class FieldTrackingService extends Service implements LocationListener {
     private static final String CHANNEL_ID = "rockstar_field_tracking";
     private static final String PREFS_NAME = "field_tracking";
-    private static final long CAPTURE_INTERVAL_MS = 30000;
+    private static final long GPS_INTERVAL_MS = 5000;
+    private static final long NETWORK_INTERVAL_MS = 30000;
+    private static final float GPS_MIN_DISTANCE_METERS = 5f;
+    private static final float NETWORK_MIN_DISTANCE_METERS = 50f;
+    private static final long MIN_POINT_INTERVAL_MS = 5000;
+    private static final long STATIONARY_HEARTBEAT_MS = 30000;
+    private static final long UPLOAD_INTERVAL_MS = 30000;
     private static final int MAX_QUEUED_POINTS = 5000;
     private static final int PAUSE_AT_POINTS = MAX_QUEUED_POINTS - 2;
     private static final int UPLOAD_BATCH_SIZE = 50;
@@ -56,25 +63,14 @@ public class FieldTrackingService extends Service implements LocationListener {
     private String apiBaseUrl;
     private String accessToken;
     private String refreshToken;
-    private Location pendingLocation;
+    private Location lastAcceptedLocation;
+    private long lastAcceptedElapsedRealtime;
     private boolean locationUpdatesRegistered;
+    private boolean flushSchedulerStarted;
     private volatile boolean queueAtCapacity;
     private int retryAttempts;
     private long retryAtMillis;
 
-    private final Runnable sampleLocation = new Runnable() {
-        @Override
-        public void run() {
-            if (sessionId <= 0) return;
-            Location sample;
-            synchronized (locationLock) {
-                sample = pendingLocation;
-                pendingLocation = null;
-            }
-            if (sample != null) enqueueLocation(sample);
-            mainHandler.postDelayed(this, CAPTURE_INTERVAL_MS);
-        }
-    };
 
     @Override
     public void onCreate() {
@@ -88,6 +84,7 @@ public class FieldTrackingService extends Service implements LocationListener {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        int previousSessionId = sessionId;
         if (intent != null) {
             sessionId = intent.getIntExtra("session_id", 0);
             apiBaseUrl = intent.getStringExtra("api_base_url");
@@ -106,32 +103,73 @@ public class FieldTrackingService extends Service implements LocationListener {
             refreshToken = prefs.getString("refresh_token", null);
         }
 
+        if (previousSessionId != sessionId) {
+            synchronized (locationLock) {
+                lastAcceptedLocation = null;
+                lastAcceptedElapsedRealtime = 0;
+            }
+        }
+
         startForeground(1001, buildNotification(false));
         if (queueDb.getCount() >= PAUSE_AT_POINTS) {
             pauseForFullQueue();
         } else {
             registerLocationUpdates();
-            mainHandler.removeCallbacks(sampleLocation);
-            mainHandler.post(sampleLocation);
         }
+
+        if (!flushSchedulerStarted) {
+            flushSchedulerStarted = true;
+            queueExecutor.scheduleWithFixedDelay(
+                () -> {
+                    try {
+                        flushQueue();
+                    } catch (Exception error) {
+                        android.util.Log.e(
+                            "FieldTracking",
+                            "Scheduled GPS upload failed.",
+                            error
+                        );
+                    }
+                },
+                UPLOAD_INTERVAL_MS,
+                UPLOAD_INTERVAL_MS,
+                java.util.concurrent.TimeUnit.MILLISECONDS
+            );
+        }
+
         requestFlush();
         return START_STICKY;
     }
 
     @Override
     public void onLocationChanged(Location location) {
-        if (sessionId <= 0 || queueAtCapacity) return;
-        Location candidate = new Location(location);
-        synchronized (locationLock) {
-            if (pendingLocation == null || isMoreAccurate(candidate, pendingLocation)) {
-                pendingLocation = candidate;
-            }
-        }
-    }
+        if (sessionId <= 0 || queueAtCapacity || location == null) return;
 
-    private boolean isMoreAccurate(Location candidate, Location current) {
-        if (!candidate.hasAccuracy()) return !current.hasAccuracy();
-        return !current.hasAccuracy() || candidate.getAccuracy() < current.getAccuracy();
+        double latitude = location.getLatitude();
+        double longitude = location.getLongitude();
+        if (!Double.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+                !Double.isFinite(longitude) || longitude < -180 || longitude > 180) {
+            return;
+        }
+
+        long elapsedRealtime = SystemClock.elapsedRealtime();
+        synchronized (locationLock) {
+            if (lastAcceptedLocation != null) {
+                long elapsed = elapsedRealtime - lastAcceptedElapsedRealtime;
+                if (elapsed < MIN_POINT_INTERVAL_MS) return;
+
+                float distance = lastAcceptedLocation.distanceTo(location);
+                if (distance < GPS_MIN_DISTANCE_METERS &&
+                        elapsed < STATIONARY_HEARTBEAT_MS) {
+                    return;
+                }
+            }
+
+            lastAcceptedLocation = new Location(location);
+            lastAcceptedElapsedRealtime = elapsedRealtime;
+        }
+
+        enqueueLocation(new Location(location));
     }
 
     private void enqueueLocation(Location location) {
@@ -142,9 +180,22 @@ public class FieldTrackingService extends Service implements LocationListener {
             point.put("session_id", sessionId);
             point.put("latitude", location.getLatitude());
             point.put("longitude", location.getLongitude());
-            point.put("accuracy_meters", location.hasAccuracy() ? location.getAccuracy() : JSONObject.NULL);
-            point.put("speed_mps", location.hasSpeed() ? location.getSpeed() : JSONObject.NULL);
-            point.put("heading_degrees", location.hasBearing() ? location.getBearing() : JSONObject.NULL);
+            float accuracy = location.getAccuracy();
+            point.put("accuracy_meters",
+                location.hasAccuracy() && Float.isFinite(accuracy) && accuracy >= 0
+                    ? accuracy
+                    : JSONObject.NULL);
+            float speed = location.getSpeed();
+            point.put("speed_mps",
+                location.hasSpeed() && Float.isFinite(speed) && speed >= 0
+                    ? speed
+                    : JSONObject.NULL);
+            float heading = location.getBearing();
+            point.put("heading_degrees",
+                location.hasBearing() && Float.isFinite(heading) &&
+                        heading >= 0 && heading <= 360
+                    ? heading
+                    : JSONObject.NULL);
             point.put("captured_at", new java.util.Date(capturedAt).toInstant().toString());
             point.put("device_point_id", devicePointId);
         } catch (Exception error) {
@@ -158,8 +209,7 @@ public class FieldTrackingService extends Service implements LocationListener {
                     pauseForFullQueue();
                     return;
                 }
-                if (queueDb.getCount() >= PAUSE_AT_POINTS) pauseForFullQueue();
-                flushQueue();
+if (queueDb.getCount() >= PAUSE_AT_POINTS) pauseForFullQueue();
             } catch (RuntimeException error) {
                 android.util.Log.e("FieldTracking", "Unable to persist a GPS point.", error);
                 updateNotification(true);
@@ -169,18 +219,35 @@ public class FieldTrackingService extends Service implements LocationListener {
 
     private void registerLocationUpdates() {
         if (locationManager == null || locationUpdatesRegistered || queueAtCapacity) return;
+        boolean registered = false;
         try {
-            locationManager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER, CAPTURE_INTERVAL_MS, 10, this
-            );
-            locationManager.requestLocationUpdates(
-                LocationManager.NETWORK_PROVIDER, CAPTURE_INTERVAL_MS, 20, this
-            );
-            locationUpdatesRegistered = true;
-        } catch (SecurityException error) {
-            android.util.Log.e("FieldTracking", "Location permission is unavailable.", error);
-            updateNotification(true);
+            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                locationManager.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    GPS_INTERVAL_MS,
+                    GPS_MIN_DISTANCE_METERS,
+                    this
+                );
+                registered = true;
+            }
+        } catch (SecurityException | IllegalArgumentException error) {
+            android.util.Log.w("FieldTracking", "GPS provider is unavailable.", error);
         }
+        try {
+            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                locationManager.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
+                    NETWORK_INTERVAL_MS,
+                    NETWORK_MIN_DISTANCE_METERS,
+                    this
+                );
+                registered = true;
+            }
+        } catch (SecurityException | IllegalArgumentException error) {
+            android.util.Log.w("FieldTracking", "Network location provider is unavailable.", error);
+        }
+        locationUpdatesRegistered = registered;
+        if (!registered) updateNotification(true);
     }
 
     private void pauseLocationUpdates() {
@@ -188,7 +255,6 @@ public class FieldTrackingService extends Service implements LocationListener {
             locationManager.removeUpdates(this);
         }
         locationUpdatesRegistered = false;
-        mainHandler.removeCallbacks(sampleLocation);
     }
 
     private void pauseForFullQueue() {
@@ -204,8 +270,7 @@ public class FieldTrackingService extends Service implements LocationListener {
         queueAtCapacity = false;
         mainHandler.post(() -> {
             registerLocationUpdates();
-            mainHandler.removeCallbacks(sampleLocation);
-            mainHandler.post(sampleLocation);
+
             updateNotification(false);
         });
     }
@@ -229,8 +294,7 @@ public class FieldTrackingService extends Service implements LocationListener {
             queueDb.deleteThrough(batch.get(batch.size() - 1).id);
             retryAttempts = 0;
             retryAtMillis = 0;
-            resumeAfterDrain();
-            queueExecutor.execute(this::flushQueue);
+resumeAfterDrain();
         } catch (Exception error) {
             android.util.Log.e("FieldTracking", "GPS batch upload failed.", error);
             scheduleRetry();
@@ -365,13 +429,7 @@ public class FieldTrackingService extends Service implements LocationListener {
     public void flushBeforeStop(FlushCallback callback) {
         mainHandler.post(() -> {
             pauseLocationUpdates();
-            Location sample;
-            synchronized (locationLock) {
-                sample = pendingLocation;
-                pendingLocation = null;
-            }
-            if (sample != null) enqueueLocation(sample);
-            queueExecutor.execute(() -> flushQueueFully(callback));
+queueExecutor.execute(() -> flushQueueFully(callback));
         });
     }
 
@@ -408,8 +466,6 @@ public class FieldTrackingService extends Service implements LocationListener {
         }
         queueAtCapacity = false;
         registerLocationUpdates();
-        mainHandler.removeCallbacks(sampleLocation);
-        mainHandler.post(sampleLocation);
         updateNotification(false);
     }
 

@@ -14,6 +14,8 @@ import {
   getAdminLiveDashboard,
   getAdminEmployees,
   getDailyTrackingMap,
+  getDailyMatchedRoutes,
+  type DailyMatchedRoutes,
   getTrackingStatus,
   startTracking,
   stopTracking,
@@ -316,6 +318,11 @@ export default function FieldTrackingPage() {
     requestKey: string;
     data: DailyTrackingMap;
   } | null>(null);
+  const [matchedRoutesResult, setMatchedRoutesResult] = useState<{
+    requestSignature: string;
+    data: DailyMatchedRoutes | null;
+  } | null>(null);
+  const [matchedRouteRetry, setMatchedRouteRetry] = useState(0);
   const [leadFormOpen, setLeadFormOpen] = useState(false);
   const [leadFormStep, setLeadFormStep] = useState<"type" | "details">("type");
   const [shortName, setShortName] = useState("");
@@ -364,11 +371,68 @@ export default function FieldTrackingPage() {
   const employeeSelectionKey = canAdminView
     ? [...selectedEmployeeIds].sort((left, right) => left - right).join(",")
     : "self";
+
   const dailyMapRequestKey = `${selectedDate}:${employeeSelectionKey}`;
   const dailyMap = dailyMapResult?.requestKey === dailyMapRequestKey
     ? dailyMapResult.data
     : null;
+  const hasDailyMap = dailyMap !== null;
 
+  const dailyMapRouteSignature = dailyMap
+    ? dailyMap.employees.flatMap((employee) =>
+      employee.sessions.map((trackingSession) => {
+        const latestPoint = trackingSession.points[trackingSession.points.length - 1];
+        return [
+          employee.employee_id,
+          trackingSession.session_id,
+          trackingSession.points.length,
+          latestPoint?.id ?? "",
+          latestPoint?.captured_at ?? "",
+        ].join(":");
+      })
+    ).join("|")
+    : "";
+  const matchedRouteRequestSignature =
+    `${dailyMapRequestKey}:${dailyMapRouteSignature}`;
+
+  useEffect(() => {
+    if (!hasDailyMap) return;
+    let active = true;
+    let retryTimer: number | null = null;
+    const requestSignature = matchedRouteRequestSignature;
+
+    getDailyMatchedRoutes(
+      selectedDate,
+      canAdminView ? selectedEmployeeIds : undefined
+    )
+      .then((data) => {
+        if (active) {
+          setMatchedRoutesResult({ requestSignature, data });
+        }
+      })
+      .catch((reason) => {
+        if (active) {
+          setMatchedRoutesResult({ requestSignature, data: null });
+          setError(getErrorMessage(reason, "Unable to load road-matched routes."));
+          retryTimer = window.setTimeout(
+            () => setMatchedRouteRetry((attempt) => attempt + 1),
+            30000
+          );
+        }
+      });
+    return () => {
+      active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
+  }, [
+    hasDailyMap,
+    dailyMapRequestKey,
+    matchedRouteRequestSignature,
+    selectedDate,
+    selectedEmployeeIds,
+    canAdminView,
+    matchedRouteRetry,
+  ]);
   useEffect(() => {
     if (!cameraVideoRef.current || !cameraStream) return;
     cameraVideoRef.current.srcObject = cameraStream;
@@ -1111,6 +1175,43 @@ export default function FieldTrackingPage() {
     }))),
     [dailyEmployees]
   );
+  const matchedRoutes = useMemo(() => {
+    if (
+      matchedRoutesResult?.requestSignature !== matchedRouteRequestSignature ||
+      !matchedRoutesResult.data
+    ) {
+      return [];
+    }
+
+    return matchedRoutesResult.data.employees.flatMap((employee) =>
+      employee.sessions
+        .map((session) => ({
+          employee_id: employee.employee_id,
+          session_id: session.session_id,
+          match_status: session.match_status,
+          matched_point_count: session.matched_point_count,
+          segments: session.route_geometry?.type === "MultiLineString"
+            ? session.route_geometry.coordinates.map((line) =>
+              line
+                .filter(
+                  (coordinate) =>
+                    Number.isFinite(Number(coordinate[0])) &&
+                    Number(coordinate[0]) >= -180 &&
+                    Number(coordinate[0]) <= 180 &&
+                    Number.isFinite(Number(coordinate[1])) &&
+                    Number(coordinate[1]) >= -90 &&
+                    Number(coordinate[1]) <= 90
+                )
+                .map(
+                  (coordinate) =>
+                    [Number(coordinate[1]), Number(coordinate[0])] as [number, number]
+                )
+            )
+            : [],
+        }))
+    );
+  }, [matchedRoutesResult, matchedRouteRequestSignature]);
+
   const dailyStops = useMemo(() => {
     const stops = dailyEmployees.flatMap((employee) => employee.sessions.flatMap((trackingSession) =>
       trackingSession.stops.map((stop) => ({
@@ -1314,6 +1415,35 @@ export default function FieldTrackingPage() {
             ))}
           </div>
         )}
+        {routeSegments.length > 0 && (
+          <div className="ft-route-status" aria-live="polite">
+            {routeSegments.map((segment) => {
+              const route = matchedRoutes.find((candidate) =>
+                candidate.employee_id === segment.employee_id &&
+                candidate.session_id === segment.session_id
+              );
+              const hasRoadGeometry = Boolean(
+                route &&
+                route.matched_point_count === segment.points.length &&
+                ["matched", "partial_match"].includes(route.match_status) &&
+                route.segments.some((line) => line.length > 1)
+              );
+              if (hasRoadGeometry && route?.match_status === "matched") return null;
+
+              const pending = matchedRoutesResult?.requestSignature !== matchedRouteRequestSignature;
+              const message = pending
+                ? "Matching road route..."
+                : hasRoadGeometry
+                  ? "Part of the road route is unavailable; unmatched GPS points are not connected."
+                  : "Road route unavailable";
+              return (
+                <div key={`${segment.employee_id}-${segment.session_id}`}>
+                  <strong>{segment.employee_name}</strong> · Session {segment.session_id}: {message}
+                </div>
+              );
+            })}
+          </div>
+        )}
         <MapContainer center={[18.5204, 73.8567]} zoom={12} className="ft-map">
           <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
           {visibleLiveEmployees.map((employee) => (
@@ -1326,7 +1456,8 @@ export default function FieldTrackingPage() {
                 pathOptions={{
                   color: getEmployeeColor(employee.employee_id),
                   fillColor: getEmployeeColor(employee.employee_id),
-                  fillOpacity: 0.8,
+                  weight: 3,
+                  fillOpacity: 0.95,
                 }}
               >
                 <Popup>
@@ -1338,16 +1469,65 @@ export default function FieldTrackingPage() {
             )
           ))}
           {routeSegments.map((segment) => {
-            const positions = segment.points
-              .filter((point) => Number.isFinite(Number(point.latitude)) && Number.isFinite(Number(point.longitude)))
-              .map((point) => [Number(point.latitude), Number(point.longitude)] as [number, number]);
-            return positions.length > 1 ? (
-              <Polyline
-                key={`${segment.employee_id}-${segment.session_id}`}
-                positions={positions}
-                pathOptions={{ color: getEmployeeColor(segment.employee_id), weight: 4 }}
-              />
-            ) : null;
+            const sessionKey = `${segment.employee_id}-${segment.session_id}`;
+            const matched = matchedRoutes.find(
+              (route) =>
+                route.employee_id === segment.employee_id &&
+                route.session_id === segment.session_id
+            );
+            const matchedPositions = matched &&
+              matched.matched_point_count === segment.points.length &&
+              ["matched", "partial_match"].includes(matched.match_status)
+              ? matched.segments.filter((positions) => positions.length > 1)
+              : [];
+
+            if (matchedPositions.length > 0) {
+              return matchedPositions.map((positions, index) => (
+                  <Polyline
+                    key={`${sessionKey}-matched-${index}`}
+                    positions={positions}
+                    pathOptions={{
+                      color: getEmployeeColor(segment.employee_id),
+                      weight: 5,
+                      opacity: 0.9,
+                      lineCap: "round",
+                      lineJoin: "round",
+                    }}
+                  />
+              ));
+            }
+
+            if (matchedRoutesResult?.requestSignature !== matchedRouteRequestSignature) return null;
+            const markerStride = Math.max(1, Math.ceil(segment.points.length / 500));
+            const rawGpsPoints = segment.points.filter((_, index) =>
+              index % markerStride === 0 || index === segment.points.length - 1
+            );
+            return rawGpsPoints.map((point) =>
+              Number.isFinite(Number(point.latitude)) &&
+              Number(point.latitude) >= -90 &&
+              Number(point.latitude) <= 90 &&
+              Number.isFinite(Number(point.longitude)) &&
+              Number(point.longitude) >= -180 &&
+              Number(point.longitude) <= 180 ? (
+                <CircleMarker
+                  key={`${sessionKey}-gps-${point.id}`}
+                  center={[Number(point.latitude), Number(point.longitude)]}
+                  radius={3}
+                  pathOptions={{
+                    color: getEmployeeColor(segment.employee_id),
+                    fillColor: getEmployeeColor(segment.employee_id),
+                    fillOpacity: 0.65,
+                    weight: 1,
+                  }}
+                >
+                  <Popup>
+                    <strong>Raw GPS point — not road matched</strong><br />
+                    Accuracy: {point.accuracy_meters == null ? "-" : `${Math.round(point.accuracy_meters)} m`}<br />
+                    Captured: {new Date(point.captured_at).toLocaleString()}
+                  </Popup>
+                </CircleMarker>
+              ) : null
+            );
           })}
           {dailyStops.map((stop) => (
             Number.isFinite(Number(stop.latitude)) && Number.isFinite(Number(stop.longitude)) && (
