@@ -19,6 +19,7 @@ import {
   setRefreshToken,
 } from "../features/auth/api/auth.api";
 import type { AuthState, AuthUser } from "./auth-context";
+import { authTokenStorage } from "../services/auth-token-storage.service";
 import { AuthContext } from "./auth-context";
 
 const EMPTY_PERMISSIONS: string[] = [];
@@ -149,7 +150,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setIsLoading(true);
     setAuthState("initializing");
 
+
     try {
+await authTokenStorage.initialize();
       const token = getAccessToken();
       if (!token) {
         clearSession();

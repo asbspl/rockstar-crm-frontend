@@ -68,6 +68,7 @@ function getErrorMessage(reason: unknown, fallback: string) {
   return typeof data.message === "string" ? data.message : fallback;
 }
 
+
 const FieldTrackingNative = registerPlugin<{
   start(options: { sessionId: number; apiBaseUrl: string; accessToken: string; refreshToken: string }): Promise<{ started: boolean }>;
   stop(): Promise<{ stopped: boolean }>;
@@ -75,6 +76,15 @@ const FieldTrackingNative = registerPlugin<{
   resume(): Promise<{ resumed: boolean }>;
   openAppSettings(): Promise<void>;
   openBatteryOptimizationSettings(): Promise<void>;
+  getAuthTokens(): Promise<{
+    accessToken: string;
+    refreshToken: string;
+    sessionId: number;
+  }>;
+  updateAuthTokens(options: {
+    accessToken: string;
+    refreshToken: string;
+  }): Promise<{ updated: boolean }>;
   getDiagnostics(): Promise<{ logs: Array<{
     provider: string;
     accuracy: number | null;
@@ -85,6 +95,7 @@ const FieldTrackingNative = registerPlugin<{
     reason: string;
   }> }>;
 }>("FieldTracking");
+
 
 function FocusLead({ lead }: { lead: FieldLead | null }) {
   const map = useMap();

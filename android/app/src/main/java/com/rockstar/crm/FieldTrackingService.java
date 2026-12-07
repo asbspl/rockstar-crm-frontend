@@ -66,8 +66,8 @@ private static final float MIN_MOVEMENT_DISTANCE_METERS = 5f;
     private FieldTrackingQueueDb queueDb;
     private int sessionId;
     private String apiBaseUrl;
-    private String accessToken;
-    private String refreshToken;
+private volatile String accessToken;
+private volatile String refreshToken;
     private Location lastAcceptedLocation;
     private long lastAcceptedElapsedRealtime;
     private boolean locationUpdatesRegistered;
@@ -678,6 +678,40 @@ private void sendHeartbeat() {
             if (connection != null) connection.disconnect();
         }
     }
+
+    public static void updateAuthTokens(
+    Context context,
+    String newAccessToken,
+    String newRefreshToken
+) {
+    if (newAccessToken == null || newAccessToken.trim().isEmpty()) {
+        return;
+    }
+
+    SharedPreferences prefs = context.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE
+    );
+
+    SharedPreferences.Editor editor = prefs.edit()
+        .putString("access_token", newAccessToken);
+
+    if (newRefreshToken != null && !newRefreshToken.trim().isEmpty()) {
+        editor.putString("refresh_token", newRefreshToken);
+    }
+
+    editor.apply();
+
+    FieldTrackingService service = runningService;
+
+    if (service != null) {
+        service.accessToken = newAccessToken;
+
+        if (newRefreshToken != null && !newRefreshToken.trim().isEmpty()) {
+            service.refreshToken = newRefreshToken;
+        }
+    }
+}
 
     private boolean refreshAccessToken() {
         if (refreshToken == null || refreshToken.isEmpty()) return false;

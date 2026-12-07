@@ -131,6 +131,52 @@ public void stop(PluginCall call) {
         getContext().startActivity(intent);
         call.resolve();
     }
+
+
+    @PluginMethod
+    public void getAuthTokens(PluginCall call) {
+        try {
+            SharedPreferences prefs = getContext().getSharedPreferences(
+                "field_tracking",
+                android.content.Context.MODE_PRIVATE
+            );
+
+            JSObject result = new JSObject();
+            result.put("accessToken", prefs.getString("access_token", ""));
+            result.put("refreshToken", prefs.getString("refresh_token", ""));
+            result.put("sessionId", prefs.getInt("session_id", 0));
+
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("Unable to read native auth tokens", error);
+        }
+    }
+
+    @PluginMethod
+    public void updateAuthTokens(PluginCall call) {
+        try {
+            String accessToken = call.getString("accessToken");
+            String refreshToken = call.getString("refreshToken", "");
+
+            if (accessToken == null || accessToken.trim().isEmpty()) {
+                call.reject("Valid accessToken is required.");
+                return;
+            }
+
+            FieldTrackingService.updateAuthTokens(
+                getContext(),
+                accessToken,
+                refreshToken
+            );
+
+            JSObject result = new JSObject();
+            result.put("updated", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("Unable to update native auth tokens", error);
+        }
+    }
+
         @PluginMethod
     public void getDiagnostics(PluginCall call) {
         try {

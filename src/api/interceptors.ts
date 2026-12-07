@@ -6,6 +6,8 @@ import type {
 } from "axios";
 import axios from "axios";
 import { storageService } from "../services/storage.service";
+import { authTokenStorage } from "../services/auth-token-storage.service";
+import { refreshAuthOnce } from "../services/auth-refresh-lock.service";
 import { normalizeApiError } from "./error-handler";
 
 const ACCESS_TOKEN_KEY = "rockstar_access_token";
@@ -16,12 +18,18 @@ type RetryableRequest = InternalAxiosRequestConfig & {
 
 type RefreshResponse = {
   accessToken?: string;
+  access_token?: string;
+  token?: string;
+  refreshToken?: string;
+  refresh_token?: string;
   data?: {
     accessToken?: string;
+    access_token?: string;
+    token?: string;
+    refreshToken?: string;
+    refresh_token?: string;
   };
 };
-
-let refreshPromise: Promise<string> | null = null;
 
 function getStoredToken(): string | null {
   return storageService.get(ACCESS_TOKEN_KEY);
@@ -49,10 +57,7 @@ export function attachApiInterceptors(client: AxiosInstance): void {
   client.interceptors.response.use(
     (response) => response,
     async (error: AxiosError) => {
-      const originalRequest = error.config as
-        | RetryableRequest
-        | undefined;
-
+      const originalRequest = error.config as RetryableRequest | undefined;
       const requestUrl = originalRequest?.url ?? "";
 
       const isAuthRequest =
@@ -72,50 +77,63 @@ export function attachApiInterceptors(client: AxiosInstance): void {
       originalRequest._retry = true;
 
       try {
-        if (!refreshPromise) {
-          const baseURL = client.defaults.baseURL ?? "";
+        const baseURL = client.defaults.baseURL ?? "";
+        const refreshPath = /\/api\/?$/i.test(baseURL)
+          ? "/auth/refresh"
+          : "/api/auth/refresh";
 
-          const refreshPath = /\/api\/?$/i.test(baseURL)
-            ? "/auth/refresh"
-            : "/api/auth/refresh";
+        const result = await refreshAuthOnce(async () => {
+          const storedRefreshToken = authTokenStorage.getRefreshToken();
 
-          // Use a separate Axios request so the refresh call does not
-          // pass through this client's response interceptor.
-          refreshPromise = axios
-            .post<RefreshResponse>(
-              `${baseURL.replace(/\/+$/, "")}${refreshPath}`,
-              {},
-              { withCredentials: true },
-            )
-            .then((response) => {
-              const token =
-                response.data?.accessToken ??
-                response.data?.data?.accessToken;
+          const response = await axios.post<RefreshResponse>(
+            `${baseURL.replace(/\/+$/, "")}${refreshPath}`,
+            storedRefreshToken ? { refreshToken: storedRefreshToken } : {},
+            { withCredentials: true },
+          );
 
-              if (!token) {
-                throw new Error(
-                  "Refresh endpoint did not return an access token.",
-                );
-              }
+          const payload = response.data?.data ?? response.data;
 
-              saveToken(token);
-              return token;
-            })
-            .finally(() => {
-              refreshPromise = null;
-            });
-        }
+          const accessToken =
+            payload?.accessToken ??
+            payload?.access_token ??
+            payload?.token;
 
-        const newToken = await refreshPromise;
+          const newRefreshToken =
+            payload?.refreshToken ??
+            payload?.refresh_token ??
+            storedRefreshToken;
+
+          if (!accessToken) {
+            throw new Error(
+              "Refresh endpoint did not return an access token.",
+            );
+          }
+
+          await authTokenStorage.setRefreshToken(
+            newRefreshToken ?? null,
+          );
+          await authTokenStorage.syncNativeAuthTokens(
+  accessToken,
+  newRefreshToken ?? storedRefreshToken,
+);
+
+          return {
+            accessToken,
+            refreshToken: newRefreshToken ?? null,
+          };
+        });
+
+        saveToken(result.accessToken);
 
         originalRequest.headers.set(
           "Authorization",
-          `Bearer ${newToken}`,
+          `Bearer ${result.accessToken}`,
         );
 
         return client(originalRequest);
       } catch (refreshError) {
         storageService.remove(ACCESS_TOKEN_KEY);
+        void authTokenStorage.setRefreshToken(null);
 
         window.dispatchEvent(
           new CustomEvent("auth:session-expired"),

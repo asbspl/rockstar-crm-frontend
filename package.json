@@ -21,6 +21,7 @@
     "axios": "^1.20.0",
     "bootstrap": "5.3",
     "bootstrap-icons": "^1.13.2",
+    "capacitor-secure-storage-plugin": "^0.15.0",
     "country-state-city": "^3.2.1",
     "html2pdf.js": "^0.14.0",
     "leaflet": "^1.9.4",
