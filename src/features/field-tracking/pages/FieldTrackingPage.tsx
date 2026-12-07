@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
+import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Camera, CameraDirection } from "@capacitor/camera";
+import { Geolocation } from "@capacitor/geolocation";
 import { Check, Search } from "lucide-react";
 import { getAccessToken, getRefreshToken } from "../../auth/api/auth.api";
 import { env } from "../../../config/env";
@@ -12,6 +13,7 @@ import {
   createFieldLead,
   discardFieldLeadPhoto,
   getAdminLiveDashboard,
+  getTrackingAlerts,
   getAdminEmployees,
   getDailyTrackingMap,
   getDailyMatchedRoutes,
@@ -29,6 +31,7 @@ import {
   type LiveEmployee,
   type TrackingEmployee,
   type TrackingSession,
+  type TrackingAlert,
   getFieldLeadPhoto,
   uploadFieldLeadPhoto,
 } from "../api/field-tracking.api";
@@ -41,6 +44,19 @@ const EMPTY_DAILY_EMPLOYEES: DailyTrackingMap["employees"] = [];
 function getEmployeeColor(employeeId: number) {
   const hue = ((Math.abs(employeeId) * 137.508) % 360 + 360) % 360;
   return `hsl(${hue.toFixed(2)} 72% 40%)`;
+}
+
+function getAsiaKolkataDate() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(
+    parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value])
+  );
+  return `${values.year}-${values.month}-${values.day}`;
 }
 
 function getErrorMessage(reason: unknown, fallback: string) {
@@ -58,6 +74,16 @@ const FieldTrackingNative = registerPlugin<{
   flushBeforeStop(): Promise<{ flushed: boolean }>;
   resume(): Promise<{ resumed: boolean }>;
   openAppSettings(): Promise<void>;
+  openBatteryOptimizationSettings(): Promise<void>;
+  getDiagnostics(): Promise<{ logs: Array<{
+    provider: string;
+    accuracy: number | null;
+    latitude: number;
+    longitude: number;
+    captured_at: number;
+    accepted: boolean;
+    reason: string;
+  }> }>;
 }>("FieldTracking");
 
 function FocusLead({ lead }: { lead: FieldLead | null }) {
@@ -66,6 +92,129 @@ function FocusLead({ lead }: { lead: FieldLead | null }) {
     if (!lead) return;
     map.flyTo([Number(lead.latitude), Number(lead.longitude)], 17, { duration: 0.6 });
   }, [lead, map]);
+  return null;
+}
+
+function SmoothBikeMarker({
+  employee,
+  selected,
+  onSelect,
+}: {
+  employee: LiveEmployee;
+  selected: boolean;
+  onSelect: (employee: LiveEmployee) => void;
+}) {
+  const map = useMap();
+  const target: [number, number] = [
+    Number(employee.latitude),
+    Number(employee.longitude),
+  ];
+  const [position, setPosition] = useState<[number, number]>(target);
+  const animationFrameRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (animationFrameRef.current !== null) {
+      window.cancelAnimationFrame(animationFrameRef.current);
+    }
+    const started = performance.now();
+    let from: [number, number] = position;
+    const animate = (now: number) => {
+      const progress = Math.min(1, (now - started) / 700);
+      const eased = 1 - (1 - progress) * (1 - progress);
+      setPosition([
+        from[0] + (target[0] - from[0]) * eased,
+        from[1] + (target[1] - from[1]) * eased,
+      ]);
+      if (progress < 1) {
+        animationFrameRef.current = window.requestAnimationFrame(animate);
+      } else {
+        animationFrameRef.current = null;
+      }
+    };
+    animationFrameRef.current = window.requestAnimationFrame(animate);
+    return () => {
+      if (animationFrameRef.current !== null) {
+        window.cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+    };
+    // position is intentionally represented by the state at animation start.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target[0], target[1]]);
+
+  const heading = Number.isFinite(Number(employee.heading_degrees))
+    ? Math.max(0, Math.min(360, Number(employee.heading_degrees)))
+    : 0;
+  const color = getEmployeeColor(employee.employee_id);
+  const bikeIcon = L.divIcon({
+    className: "ft-bike-marker",
+    html: `<div class="ft-bike-marker-shell${selected ? " is-selected" : ""}" style="--bike-color:${color}; transform:rotate(${heading}deg)">
+      <svg viewBox="0 0 64 64" role="img" aria-label="Motorcycle">
+        <circle cx="32" cy="32" r="29" fill="#ffffff" stroke="${color}" stroke-width="4"/>
+        <circle cx="16" cy="44" r="8" fill="${color}" stroke="#ffffff" stroke-width="3"/>
+        <circle cx="48" cy="44" r="8" fill="${color}" stroke="#ffffff" stroke-width="3"/>
+        <path d="M16 44h13l7-10 12 10M29 34l-5-12h10l9 12M24 22h-7" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M32 24l7 10" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+    </div>`,
+    iconSize: [52, 52],
+    iconAnchor: [26, 26],
+  });
+
+  const speedMps = employee.speed_mps == null ? null : Number(employee.speed_mps);
+  const speedText = speedMps != null && Number.isFinite(speedMps)
+    ? `${(speedMps * 3.6).toFixed(1)} km/h`
+    : "Unavailable";
+
+  return (
+    <Marker
+      position={position}
+      icon={bikeIcon}
+      zIndexOffset={1000}
+      eventHandlers={{
+        click: (event) => {
+          event.originalEvent?.stopPropagation();
+          onSelect(employee);
+          map.flyTo(target, 18, { duration: 0.75 });
+        },
+      }}
+    >
+      <Popup>
+        <strong>{employee.employee_name}</strong>
+        {employee.employee_code ? ` (${employee.employee_code})` : ""}<br />
+        Status: {employee.status || "unknown"}<br />
+        Heading: {heading.toFixed(0)}deg<br />
+        Speed: {speedText}<br />
+        Accuracy: {employee.accuracy_meters == null ? "-" : `${Math.round(employee.accuracy_meters)} m`}<br />
+        Captured: {employee.captured_at ? new Date(employee.captured_at).toLocaleString() : "-"}
+      </Popup>
+    </Marker>
+  );
+}
+
+function FollowSelectedBike({
+  employee,
+  enabled,
+}: {
+  employee: LiveEmployee | null;
+  enabled: boolean;
+}) {
+  const map = useMap();
+  useEffect(() => {
+    if (!enabled ||
+        employee?.latitude == null ||
+        employee?.longitude == null) return;
+    map.panTo(
+      [Number(employee.latitude), Number(employee.longitude)],
+      { animate: true, duration: 0.7 }
+    );
+  }, [
+    enabled,
+    employee?.employee_id,
+    employee?.latitude,
+    employee?.longitude,
+    map,
+  ]);
   return null;
 }
 
@@ -225,6 +374,9 @@ function calculateDailySummary(employee: DailyTrackingMap["employees"][number], 
     stop_count: stopCount,
     stop_duration_seconds: stopDurationSeconds,
     lead_count: leadCount,
+    interruption_count: employee.summary.interruption_count || 0,
+    interruption_duration_seconds: employee.summary.interruption_duration_seconds || 0,
+    interruption_details: employee.summary.interruption_details || [],
   };
 }
 
@@ -311,7 +463,73 @@ export default function FieldTrackingPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [gpsDiagnostics, setGpsDiagnostics] = useState<Array<{
+  provider: string;
+  accuracy: number | null;
+  latitude: number;
+  longitude: number;
+  captured_at: number;
+  accepted: boolean;
+  reason: string;
+}>>([]);
+const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+
+const loadGpsDiagnostics = async () => {
+  try {
+    setDiagnosticsLoading(true);
+
+    if (!navigator.geolocation) {
+      setError("Browser Geolocation supported nahi.");
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const log = {
+          provider: "BROWSER_GPS",
+          accuracy: position.coords.accuracy,
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          captured_at: position.timestamp,
+          accepted: true,
+          reason: "BROWSER_LOCATION_RECEIVED",
+        };
+
+        setGpsDiagnostics((previous) => [...previous, log].slice(-100));
+        setDiagnosticsOpen(true);
+        setDiagnosticsLoading(false);
+      },
+      (error) => {
+        const log = {
+          provider: "BROWSER_GPS",
+          accuracy: null,
+          latitude: 0,
+          longitude: 0,
+          captured_at: Date.now(),
+          accepted: false,
+          reason: error.message,
+        };
+
+        setGpsDiagnostics((previous) => [...previous, log].slice(-100));
+        setDiagnosticsOpen(true);
+        setDiagnosticsLoading(false);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      }
+    );
+  } catch {
+    setError("Browser GPS diagnostics failed.");
+    setDiagnosticsLoading(false);
+  }
+};
   const [live, setLive] = useState<LiveEmployee[]>([]);
+  const [selectedBikeEmployeeId, setSelectedBikeEmployeeId] = useState<number | null>(null);
+  const [followSelectedBike, setFollowSelectedBike] = useState(false);
+  const [trackingAlerts, setTrackingAlerts] = useState<TrackingAlert[]>([]);
   const [trackingEmployees, setTrackingEmployees] = useState<TrackingEmployee[]>([]);
   const [employeeListState, setEmployeeListState] = useState<"loading" | "loaded" | "error">("loading");
   const [dailyMapResult, setDailyMapResult] = useState<{
@@ -351,13 +569,21 @@ export default function FieldTrackingPage() {
   const [cameraPermissionDenied, setCameraPermissionDenied] = useState(false);
   const [leadPhotoUrl, setLeadPhotoUrl] = useState("");
   const [selectedLead, setSelectedLead] = useState<FieldLead | null>(null);
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState(() => getAsiaKolkataDate());
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<number[]>([]);
   const [employeeSearch, setEmployeeSearch] = useState("");
   const [employeeStatusFilter, setEmployeeStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [expandedReportEmployeeId, setExpandedReportEmployeeId] = useState<number | null>(null);
   const [expandedStopId, setExpandedStopId] = useState<string | null>(null);
   const intervalRef = useRef<number | null>(null);
+  const uploadIntervalRef = useRef<number | null>(null);
+
+const pendingGpsPointsRef = useRef<
+  Parameters<typeof uploadGpsPoint>[0][]
+>([]);
+
+const gpsCaptureInFlightRef = useRef(false);
+const gpsUploadInFlightRef = useRef(false);
   const dailyMapSyncRef = useRef<{
     requestKey: string;
     pointId: string;
@@ -501,6 +727,51 @@ export default function FieldTrackingPage() {
   useEffect(() => {
     refreshEmployeeData().catch((reason) => setError(reason?.response?.data?.message || "Unable to load tracking status."));
   }, []);
+  useEffect(() => {
+  if (canAdminView) return;
+
+  let active = true;
+  let timer: number | null = null;
+
+  const pollTrackingStatus = async () => {
+    let nextDelay = 60000;
+
+    try {
+      const status = await getTrackingStatus();
+
+      if (!active) return;
+
+      setSession(status.session);
+
+      nextDelay = status.session?.status === "active"
+        ? 30000
+        : 60000;
+    } catch (reason) {
+      if (active) {
+        setError(
+          getErrorMessage(
+            reason,
+            "Unable to refresh tracking status."
+          )
+        );
+      }
+    } finally {
+      if (active) {
+        timer = window.setTimeout(pollTrackingStatus, nextDelay);
+      }
+    }
+  };
+
+  timer = window.setTimeout(pollTrackingStatus, 30000);
+
+  return () => {
+    active = false;
+
+    if (timer !== null) {
+      window.clearTimeout(timer);
+    }
+  };
+}, [canAdminView]);
 
   useEffect(() => {
     if (!canAdminView) return;
@@ -547,7 +818,9 @@ export default function FieldTrackingPage() {
       }
       inFlight = true;
       try {
-        const data = await getAdminLiveDashboard();
+        const data = await getAdminLiveDashboard(
+  selectedEmployeeIds.length ? selectedEmployeeIds : undefined
+);
         if (active) {
           setLive(data.employees);
           livePollDelay = data.has_active_tracking ? 15000 : 60000;
@@ -571,6 +844,34 @@ export default function FieldTrackingPage() {
       document.removeEventListener("visibilitychange", handleVisibility);
       if (timer !== null) window.clearTimeout(timer);
     };
+}, [canAdminView, selectedEmployeeIds]);
+
+  useEffect(() => {
+    if (!canAdminView) return;
+    let active = true;
+    let timer: number | null = null;
+    let previousNewestId = 0;
+    const loadAlerts = async () => {
+      try {
+        const alerts = await getTrackingAlerts({ status: "open" });
+        if (!active) return;
+        setTrackingAlerts(alerts);
+        const newest = alerts[0];
+        if (newest && Number(newest.id) > previousNewestId) {
+          previousNewestId = Number(newest.id);
+          setNotice(`${newest.employee_name} (${newest.employee_code}) - ${newest.event_type}`);
+        }
+      } catch (reason: unknown) {
+        if (active) setError(getErrorMessage(reason, "Unable to load tracking alerts."));
+      } finally {
+        if (active) timer = window.setTimeout(loadAlerts, 30000);
+      }
+    };
+    void loadAlerts();
+    return () => {
+      active = false;
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, [canAdminView]);
 
   const hasActiveTracking = canAdminView
@@ -584,10 +885,12 @@ export default function FieldTrackingPage() {
     }
     let active = true;
     let timer: number | null = null;
-    const isToday = selectedDate === new Date().toISOString().slice(0, 10);
-    const shouldPoll = isToday && hasActiveTracking;
+const isToday = selectedDate === getAsiaKolkataDate();
 
-    const schedule = (delay = 30000) => {
+// Today's reports must continue syncing even after tracking stops.
+const shouldPoll = isToday;
+
+const schedule = (delay = hasActiveTracking ? 10000 : 60000) => {
       if (timer !== null) window.clearTimeout(timer);
       timer = null;
       if (active && !document.hidden && shouldPoll) {
@@ -656,12 +959,19 @@ export default function FieldTrackingPage() {
     hasActiveTracking,
   ]);
 
+
   const captureAndUpload = () => {
     if (Capacitor.isNativePlatform()) return;
     if (!session || session.status !== "active") return;
+    if (gpsCaptureInFlightRef.current) return;
+
+    gpsCaptureInFlightRef.current = true;
+
     navigator.geolocation.getCurrentPosition(
-      async (position) => {
+      (position) => {
+        gpsCaptureInFlightRef.current = false;
         setCurrent(position);
+
         const payload = {
           session_id: session.id,
           latitude: position.coords.latitude,
@@ -672,27 +982,90 @@ export default function FieldTrackingPage() {
           captured_at: new Date(position.timestamp).toISOString(),
           device_point_id: `${session.id}-${position.timestamp}`,
         };
-        try { await uploadGpsPoint(payload); }
-        catch (reason: any) {
-          setError(reason?.response?.data?.message || "GPS point could not be uploaded.");
-        }
+
+        pendingGpsPointsRef.current.push(payload);
       },
-      (reason) => setError(reason.message || "GPS location is unavailable."),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
+      (reason) => {
+        gpsCaptureInFlightRef.current = false;
+        setError(reason.message || "GPS location is unavailable.");
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      }
     );
+  };
+
+  const uploadPendingGpsPoints = async () => {
+    if (gpsUploadInFlightRef.current) return;
+    if (!pendingGpsPointsRef.current.length) return;
+
+    gpsUploadInFlightRef.current = true;
+
+    const batch = pendingGpsPointsRef.current.splice(0);
+
+    try {
+      for (let index = 0; index < batch.length; index += 1) {
+        try {
+          await uploadGpsPoint(batch[index]);
+        } catch (reason: any) {
+          pendingGpsPointsRef.current.unshift(...batch.slice(index));
+
+          setError(
+            reason?.response?.data?.message ||
+            "GPS points could not be uploaded. They will be retried."
+          );
+
+          break;
+        }
+      }
+    } finally {
+      gpsUploadInFlightRef.current = false;
+    }
   };
 
   useEffect(() => {
     if (Capacitor.isNativePlatform()) return;
+
     if (session?.status !== "active") {
-      if (intervalRef.current) window.clearInterval(intervalRef.current);
+      if (intervalRef.current !== null) {
+        window.clearInterval(intervalRef.current);
+      }
+
+      if (uploadIntervalRef.current !== null) {
+        window.clearInterval(uploadIntervalRef.current);
+      }
+
       intervalRef.current = null;
+      uploadIntervalRef.current = null;
+      pendingGpsPointsRef.current = [];
       return;
     }
-    captureAndUpload();
-    intervalRef.current = window.setInterval(captureAndUpload, 30000);
+
+    // Capture GPS every 5 seconds.
+    void captureAndUpload();
+
+    intervalRef.current = window.setInterval(() => {
+      captureAndUpload();
+    }, 5000);
+
+    // Upload captured GPS points every 10 seconds.
+    uploadIntervalRef.current = window.setInterval(() => {
+      void uploadPendingGpsPoints();
+    }, 10000);
+
     return () => {
-      if (intervalRef.current) window.clearInterval(intervalRef.current);
+      if (intervalRef.current !== null) {
+        window.clearInterval(intervalRef.current);
+      }
+
+      if (uploadIntervalRef.current !== null) {
+        window.clearInterval(uploadIntervalRef.current);
+      }
+
+      intervalRef.current = null;
+      uploadIntervalRef.current = null;
     };
   }, [session?.id, session?.status]);
 
@@ -706,6 +1079,12 @@ export default function FieldTrackingPage() {
     setBusy(true);
     setUploadProgress(0);
     try {
+      if (Capacitor.isNativePlatform()) {
+        const locationPermission = await Geolocation.requestPermissions();
+        if (locationPermission.location !== "granted") {
+          throw new Error("Location permission is required. Allow precise location, then retry.");
+        }
+      }
       await new Promise<void>((resolve, reject) => navigator.geolocation.getCurrentPosition(
         () => resolve(),
         (reason) => reject(new Error(reason.message || "GPS permission is required.")),
@@ -1243,10 +1622,53 @@ export default function FieldTrackingPage() {
     )),
     [dailyEmployees]
   );
-  const isSelectedDateToday = selectedDate === new Date().toISOString().slice(0, 10);
-  const visibleLiveEmployees = isSelectedDateToday
-    ? live.filter((employee) => !selectedEmployeeIds.length || selectedEmployeeIds.includes(employee.employee_id))
-    : [];
+  const isSelectedDateToday = selectedDate === getAsiaKolkataDate();
+  const visibleLiveEmployees = useMemo<LiveEmployee[]>(() => {
+    if (!isSelectedDateToday) return [];
+    if (canAdminView) {
+      return live.filter((employee) =>
+        !selectedEmployeeIds.length ||
+        selectedEmployeeIds.includes(employee.employee_id)
+      );
+    }
+    return dailyEmployees.flatMap((employee) => {
+      const latestSession = [...employee.sessions]
+        .sort((left, right) => right.started_at.localeCompare(left.started_at))[0];
+      if (!latestSession) return [];
+      const latestPoint = [...latestSession.points]
+        .sort((left, right) =>
+          right.captured_at.localeCompare(left.captured_at) ||
+          compareTrackingIds(right.id, left.id)
+        )[0];
+      if (!latestPoint) return [];
+      return [{
+        session_id: latestSession.session_id,
+        employee_id: employee.employee_id,
+        employee_name: employee.employee_name,
+        employee_code: employee.employee_code,
+        latitude: Number(latestPoint.latitude),
+        longitude: Number(latestPoint.longitude),
+        accuracy_meters: latestPoint.accuracy_meters == null ? null : Number(latestPoint.accuracy_meters),
+        captured_at: latestPoint.captured_at,
+        heading_degrees: latestPoint.heading_degrees == null ? null : Number(latestPoint.heading_degrees),
+        speed_mps: latestPoint.speed_mps == null ? null : Number(latestPoint.speed_mps),
+        status: latestSession.status,
+        stops: latestSession.stops.map((stop) => ({
+          latitude: Number(stop.latitude),
+          longitude: Number(stop.longitude),
+          started_at: stop.started_at,
+          ended_at: stop.ended_at,
+          duration_seconds: stop.duration_seconds,
+        })),
+      }];
+    });
+  }, [isSelectedDateToday, canAdminView, live, selectedEmployeeIds, dailyEmployees]);
+  const selectedBikeEmployee = useMemo(
+    () => visibleLiveEmployees.find((employee) =>
+      employee.employee_id === selectedBikeEmployeeId
+    ) || null,
+    [visibleLiveEmployees, selectedBikeEmployeeId]
+  );
   const activeEmployeeIds = useMemo(
     () => new Set(live.map((employee) => employee.employee_id)),
     [live]
@@ -1289,7 +1711,77 @@ export default function FieldTrackingPage() {
       </div>
 
       {error && <div className="ft-alert error">{error}</div>}
+      {true && (
+  <button
+    className="ft-button diagnostics-btn primary"
+    type="button"
+    disabled={diagnosticsLoading}
+    onClick={loadGpsDiagnostics}
+  >
+    {diagnosticsLoading ? "Loading GPS Logs..." : "View GPS Diagnostics"}
+  </button>
+)}
+{diagnosticsOpen && (
+  <section className="ft-map-card" style={{ marginTop: 12 }}>
+    <div className="ft-section-title">
+      <h2>GPS Diagnostics ({gpsDiagnostics.length})</h2>
+      <button
+        className="ft-button"
+        type="button"
+        onClick={() => setDiagnosticsOpen(false)}
+      >
+        Close
+      </button>
+    </div>
+
+    {gpsDiagnostics.length === 0 ? (
+      <p>No GPS logs found. Start tracking and check again.</p>
+    ) : (
+      <div style={{ overflowX: "auto" }}>
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Provider</th>
+              <th>Accuracy</th>
+              <th>Status</th>
+              <th>Reason</th>
+              <th>Coordinates</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...gpsDiagnostics].reverse().map((log, index) => (
+              <tr key={`${log.captured_at}-${index}`}>
+                <td>{log.captured_at ? new Date(log.captured_at).toLocaleTimeString() : "-"}</td>
+                <td>{log.provider || "-"}</td>
+                <td>{log.accuracy == null ? "-" : `${Math.round(log.accuracy)} m`}</td>
+                <td>{log.accepted ? "Accepted" : "Rejected"}</td>
+                <td>{log.reason}</td>
+                <td>{Number(log.latitude).toFixed(6)}, {Number(log.longitude).toFixed(6)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+)}
       {notice && <div className="ft-alert success">{notice}</div>}
+      {canAdminView && trackingAlerts.length > 0 && (
+        <div className="ft-alert-panel" aria-label="Tracking interruption alerts">
+          {trackingAlerts.slice(0, 5).map((alert) => (
+            <div className="ft-alert warning" key={alert.id}>
+              <strong>{alert.employee_name} ({alert.employee_code})</strong>
+              {" - "}
+              {alert.event_type}
+              {" - "}
+              {new Date(alert.server_detected_at).toLocaleString()}
+              {" - "}
+              {alert.classification}
+            </div>
+          ))}
+        </div>
+      )}
 
       <section className="ft-status-grid">
         <article><span>Tracking status</span><strong>{session?.status || "inactive"}</strong></article>
@@ -1308,7 +1800,7 @@ export default function FieldTrackingPage() {
         <div className="ft-section-title">
           <h2>{canAdminView ? "Daily employee tracking map" : "My daily tracking map"}</h2>
           <label className="ft-date-filter">Date
-            <input type="date" value={selectedDate} max={new Date().toISOString().slice(0, 10)}
+            <input type="date" value={selectedDate} max={getAsiaKolkataDate()}
               onChange={(event) => {
                 setSelectedLead(null);
                 setSelectedDate(event.target.value);
@@ -1422,12 +1914,11 @@ export default function FieldTrackingPage() {
                 candidate.employee_id === segment.employee_id &&
                 candidate.session_id === segment.session_id
               );
-              const hasRoadGeometry = Boolean(
-                route &&
-                route.matched_point_count === segment.points.length &&
-                ["matched", "partial_match"].includes(route.match_status) &&
-                route.segments.some((line) => line.length > 1)
-              );
+const hasRoadGeometry = Boolean(
+  route &&
+  ["matched", "partial_match"].includes(route.match_status) &&
+  route.segments.some((line) => line.length > 1)
+);
               if (hasRoadGeometry && route?.match_status === "matched") return null;
 
               const pending = matchedRoutesResult?.requestSignature !== matchedRouteRequestSignature;
@@ -1444,28 +1935,39 @@ export default function FieldTrackingPage() {
             })}
           </div>
         )}
+        {selectedBikeEmployee && (
+          <div className="ft-follow-control">
+            <button
+              type="button"
+              className={`ft-button secondary${followSelectedBike ? " is-active" : ""}`}
+              aria-pressed={followSelectedBike}
+              onClick={() => setFollowSelectedBike((enabled) => !enabled)}
+            >
+              {followSelectedBike ? "Stop Following" : "Follow Employee"}
+            </button>
+            <span>
+              Selected: {selectedBikeEmployee.employee_name}
+              {selectedBikeEmployee.employee_code ? ` (${selectedBikeEmployee.employee_code})` : ""}
+            </span>
+          </div>
+        )}
         <MapContainer center={[18.5204, 73.8567]} zoom={12} className="ft-map">
           <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+          <FollowSelectedBike
+            employee={selectedBikeEmployee}
+            enabled={followSelectedBike}
+          />
           {visibleLiveEmployees.map((employee) => (
             employee.latitude != null && employee.longitude != null &&
             Number.isFinite(Number(employee.latitude)) && Number.isFinite(Number(employee.longitude)) && (
-              <CircleMarker
-                key={employee.session_id}
-                center={[Number(employee.latitude), Number(employee.longitude)]}
-                radius={9}
-                pathOptions={{
-                  color: getEmployeeColor(employee.employee_id),
-                  fillColor: getEmployeeColor(employee.employee_id),
-                  weight: 3,
-                  fillOpacity: 0.95,
+              <SmoothBikeMarker
+                key={`${employee.employee_id}-${employee.session_id}`}
+                employee={employee}
+                selected={selectedBikeEmployeeId === employee.employee_id}
+                onSelect={(selectedEmployee) => {
+                  setSelectedBikeEmployeeId(selectedEmployee.employee_id);
                 }}
-              >
-                <Popup>
-                  <strong>{employee.employee_name}</strong><br />
-                  Accuracy: {employee.accuracy_meters == null ? "-" : `${Math.round(employee.accuracy_meters)} m`}<br />
-                  Captured: {employee.captured_at ? new Date(employee.captured_at).toLocaleString() : "-"}
-                </Popup>
-              </CircleMarker>
+              />
             )
           ))}
           {routeSegments.map((segment) => {
@@ -1475,11 +1977,21 @@ export default function FieldTrackingPage() {
                 route.employee_id === segment.employee_id &&
                 route.session_id === segment.session_id
             );
-            const matchedPositions = matched &&
-              matched.matched_point_count === segment.points.length &&
-              ["matched", "partial_match"].includes(matched.match_status)
-              ? matched.segments.filter((positions) => positions.length > 1)
-              : [];
+const matchedPositions = matched &&
+  Number(matched.matched_point_count) >= 2 &&
+  ["matched", "partial_match"].includes(matched.match_status)
+  ? matched.segments.filter(
+      (positions) =>
+        Array.isArray(positions) &&
+        positions.length >= 2 &&
+        positions.every(
+          (position) =>
+            Array.isArray(position) &&
+            Number.isFinite(position[0]) &&
+            Number.isFinite(position[1])
+        )
+    )
+  : [];
 
             if (matchedPositions.length > 0) {
               return matchedPositions.map((positions, index) => (
@@ -1497,37 +2009,7 @@ export default function FieldTrackingPage() {
               ));
             }
 
-            if (matchedRoutesResult?.requestSignature !== matchedRouteRequestSignature) return null;
-            const markerStride = Math.max(1, Math.ceil(segment.points.length / 500));
-            const rawGpsPoints = segment.points.filter((_, index) =>
-              index % markerStride === 0 || index === segment.points.length - 1
-            );
-            return rawGpsPoints.map((point) =>
-              Number.isFinite(Number(point.latitude)) &&
-              Number(point.latitude) >= -90 &&
-              Number(point.latitude) <= 90 &&
-              Number.isFinite(Number(point.longitude)) &&
-              Number(point.longitude) >= -180 &&
-              Number(point.longitude) <= 180 ? (
-                <CircleMarker
-                  key={`${sessionKey}-gps-${point.id}`}
-                  center={[Number(point.latitude), Number(point.longitude)]}
-                  radius={3}
-                  pathOptions={{
-                    color: getEmployeeColor(segment.employee_id),
-                    fillColor: getEmployeeColor(segment.employee_id),
-                    fillOpacity: 0.65,
-                    weight: 1,
-                  }}
-                >
-                  <Popup>
-                    <strong>Raw GPS point — not road matched</strong><br />
-                    Accuracy: {point.accuracy_meters == null ? "-" : `${Math.round(point.accuracy_meters)} m`}<br />
-                    Captured: {new Date(point.captured_at).toLocaleString()}
-                  </Popup>
-                </CircleMarker>
-              ) : null
-            );
+            return null;
           })}
           {dailyStops.map((stop) => (
             Number.isFinite(Number(stop.latitude)) && Number.isFinite(Number(stop.longitude)) && (
@@ -1543,7 +2025,7 @@ export default function FieldTrackingPage() {
                   Duration: {formatDuration(Number(stop.duration_seconds) || 0)}<br />
                   Start: {new Date(stop.started_at).toLocaleString()}<br />
                   End: {stop.ended_at ? new Date(stop.ended_at).toLocaleString() : "Ongoing"}<br />
-                 
+
 <a
   href={getGoogleMapsLink(Number(stop.latitude), Number(stop.longitude)) || "#"}
   target="_blank"
@@ -1582,7 +2064,7 @@ export default function FieldTrackingPage() {
                   Employee: {lead.employee_name || "Employee"}<br />
                   Contact: {lead.phone || "-"}<br />
                   Created: {new Date(lead.submitted_at).toLocaleString()}<br />
-                
+
 <div>
   <strong>Location</strong>
   <div>
@@ -1976,9 +2458,11 @@ export default function FieldTrackingPage() {
                       ? "Camera permission is required. Enable Camera under Settings > Apps > Rockstar CRM > Permissions, then try again."
                       : "Camera permission is required. Allow camera access in this site's browser settings, then try again."}
                   </span>
-                  {Capacitor.isNativePlatform() && (
-                    <button type="button" className="ft-button secondary" onClick={openCameraSettings}>Open App Settings</button>
-                  )}
+{Capacitor.isNativePlatform() && (
+  <button type="button" className="ft-button secondary" onClick={openCameraSettings}>
+    Open App Settings
+  </button>
+)}
                 </div>
               )}
             </div>

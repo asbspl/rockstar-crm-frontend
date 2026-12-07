@@ -1,5 +1,6 @@
 package com.rockstar.crm;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -11,7 +12,10 @@ import android.content.SharedPreferences;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.os.Build;
+import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -39,11 +43,12 @@ public class FieldTrackingService extends Service implements LocationListener {
     private static final String PREFS_NAME = "field_tracking";
     private static final long GPS_INTERVAL_MS = 5000;
     private static final long NETWORK_INTERVAL_MS = 30000;
-    private static final float GPS_MIN_DISTANCE_METERS = 5f;
+    private static final float GPS_MIN_DISTANCE_METERS = 0f;
+private static final float MIN_MOVEMENT_DISTANCE_METERS = 5f;
     private static final float NETWORK_MIN_DISTANCE_METERS = 50f;
     private static final long MIN_POINT_INTERVAL_MS = 5000;
-    private static final long STATIONARY_HEARTBEAT_MS = 30000;
-    private static final long UPLOAD_INTERVAL_MS = 30000;
+    private static final long UPLOAD_INTERVAL_MS = 10000;
+    private static final long HEARTBEAT_INTERVAL_MS = 30000;
     private static final int MAX_QUEUED_POINTS = 5000;
     private static final int PAUSE_AT_POINTS = MAX_QUEUED_POINTS - 2;
     private static final int UPLOAD_BATCH_SIZE = 50;
@@ -66,10 +71,14 @@ public class FieldTrackingService extends Service implements LocationListener {
     private Location lastAcceptedLocation;
     private long lastAcceptedElapsedRealtime;
     private boolean locationUpdatesRegistered;
-    private boolean flushSchedulerStarted;
-    private volatile boolean queueAtCapacity;
+private boolean flushSchedulerStarted;
+private volatile boolean queueAtCapacity;
+private volatile boolean stoppingForFlush;
+private volatile boolean manualStopInProgress;
     private int retryAttempts;
     private long retryAtMillis;
+    private long lastGpsCapturedAt;
+    private long lastSuccessfulSyncAt;
 
 
     @Override
@@ -102,6 +111,13 @@ public class FieldTrackingService extends Service implements LocationListener {
             accessToken = prefs.getString("access_token", null);
             refreshToken = prefs.getString("refresh_token", null);
         }
+        if (sessionId <= 0 ||
+        apiBaseUrl == null || apiBaseUrl.trim().isEmpty() ||
+        accessToken == null || accessToken.trim().isEmpty()) {
+
+    stopSelf(startId);
+    return START_NOT_STICKY;
+}
 
         if (previousSessionId != sessionId) {
             synchronized (locationLock) {
@@ -135,43 +151,126 @@ public class FieldTrackingService extends Service implements LocationListener {
                 UPLOAD_INTERVAL_MS,
                 java.util.concurrent.TimeUnit.MILLISECONDS
             );
+            queueExecutor.scheduleWithFixedDelay(
+                this::sendHeartbeat,
+                HEARTBEAT_INTERVAL_MS,
+                HEARTBEAT_INTERVAL_MS,
+                java.util.concurrent.TimeUnit.MILLISECONDS
+            );
         }
 
         requestFlush();
         return START_STICKY;
     }
 
-    @Override
-    public void onLocationChanged(Location location) {
-        if (sessionId <= 0 || queueAtCapacity || location == null) return;
+@Override
+public void onLocationChanged(Location location) {
+    if (location == null || stoppingForFlush) return;
 
-        double latitude = location.getLatitude();
-        double longitude = location.getLongitude();
-        if (!Double.isFinite(latitude) || latitude < -90 || latitude > 90 ||
-                !Double.isFinite(longitude) || longitude < -180 || longitude > 180) {
-            return;
-        }
-
-        long elapsedRealtime = SystemClock.elapsedRealtime();
-        synchronized (locationLock) {
-            if (lastAcceptedLocation != null) {
-                long elapsed = elapsedRealtime - lastAcceptedElapsedRealtime;
-                if (elapsed < MIN_POINT_INTERVAL_MS) return;
-
-                float distance = lastAcceptedLocation.distanceTo(location);
-                if (distance < GPS_MIN_DISTANCE_METERS &&
-                        elapsed < STATIONARY_HEARTBEAT_MS) {
-                    return;
-                }
-            }
-
-            lastAcceptedLocation = new Location(location);
-            lastAcceptedElapsedRealtime = elapsedRealtime;
-        }
-
-        enqueueLocation(new Location(location));
+    if (sessionId <= 0) {
+        recordLocationDiagnostic(location, false, "NO_ACTIVE_SESSION");
+        return;
     }
 
+    if (queueAtCapacity) {
+        recordLocationDiagnostic(location, false, "QUEUE_FULL");
+        return;
+    }
+
+    double latitude = location.getLatitude();
+    double longitude = location.getLongitude();
+
+    if (!Double.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+            !Double.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        recordLocationDiagnostic(location, false, "INVALID_COORDINATES");
+        return;
+    }
+
+    long elapsedRealtime = SystemClock.elapsedRealtime();
+
+    synchronized (locationLock) {
+        if (lastAcceptedLocation != null) {
+            long elapsed = elapsedRealtime - lastAcceptedElapsedRealtime;
+            if (elapsed < MIN_POINT_INTERVAL_MS) {
+                recordLocationDiagnostic(location, false, "MIN_INTERVAL_REJECTED");
+                return;
+            }
+        }
+
+        lastAcceptedLocation = new Location(location);
+        lastAcceptedElapsedRealtime = elapsedRealtime;
+        lastGpsCapturedAt = location.getTime() > 0
+            ? location.getTime()
+            : System.currentTimeMillis();
+    }
+
+    recordLocationDiagnostic(location, true, "ACCEPTED");
+    enqueueLocation(new Location(location));
+}
+
+private synchronized void recordLocationDiagnostic(
+        Location location, boolean accepted, String reason) {
+    try {
+        SharedPreferences prefs =
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+
+        JSONArray logs = new JSONArray(
+            prefs.getString("gps_diagnostics", "[]")
+        );
+
+        JSONObject item = new JSONObject();
+        item.put("provider", location.getProvider());
+        item.put("accuracy", location.hasAccuracy()
+            ? location.getAccuracy() : JSONObject.NULL);
+        item.put("latitude", location.getLatitude());
+        item.put("longitude", location.getLongitude());
+        item.put("captured_at", location.getTime());
+        item.put("accepted", accepted);
+        item.put("reason", reason);
+
+        logs.put(item);
+
+        JSONArray latest = new JSONArray();
+        int start = Math.max(0, logs.length() - 100);
+
+        for (int i = start; i < logs.length(); i++) {
+            latest.put(logs.get(i));
+        }
+
+        prefs.edit()
+            .putString("gps_diagnostics", latest.toString())
+            .apply();
+
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking", "GPS diagnostics save failed.", error
+        );
+    }
+}
+
+@Override
+public void onProviderDisabled(String provider) {
+    if (stoppingForFlush) return;
+
+    enqueueTrackingEvent(
+        "GPS_DISABLED",
+        "Location provider disabled: " + provider,
+        "android"
+    );
+    updateNotification(true);
+}
+
+@Override
+public void onProviderEnabled(String provider) {
+    if (stoppingForFlush) return;
+
+    enqueueTrackingEvent(
+        "RESUMED",
+        "Location provider enabled: " + provider,
+        "android"
+    );
+    updateNotification(false);
+}
     private void enqueueLocation(Location location) {
         long capturedAt = location.getTime() > 0 ? location.getTime() : System.currentTimeMillis();
         String devicePointId = sessionId + "-" + capturedAt;
@@ -279,8 +378,13 @@ if (queueDb.getCount() >= PAUSE_AT_POINTS) pauseForFullQueue();
         queueExecutor.execute(this::flushQueue);
     }
 
-    private void flushQueue() {
-        if (System.currentTimeMillis() < retryAtMillis) return;
+private void flushQueue() {
+    if (stoppingForFlush) return;
+    if (System.currentTimeMillis() < retryAtMillis) return;
+        if (!flushQueuedEvents()) {
+    scheduleRetry();
+    return;
+}
         List<FieldTrackingQueueDb.QueueItem> batch = queueDb.getBatch(UPLOAD_BATCH_SIZE);
         if (batch.isEmpty()) {
             resumeAfterDrain();
@@ -292,6 +396,7 @@ if (queueDb.getCount() >= PAUSE_AT_POINTS) pauseForFullQueue();
                 return;
             }
             queueDb.deleteThrough(batch.get(batch.size() - 1).id);
+            lastSuccessfulSyncAt = System.currentTimeMillis();
             retryAttempts = 0;
             retryAtMillis = 0;
 resumeAfterDrain();
@@ -321,6 +426,171 @@ resumeAfterDrain();
             );
         }
         return responseCode >= 200 && responseCode < 300;
+    }
+
+private boolean flushQueuedEvents() {
+    try {
+        while (true) {
+            List<FieldTrackingQueueDb.QueueItem> events =
+                queueDb.getEventBatch(100);
+
+            if (events.isEmpty()) return true;
+
+            JSONArray eventArray = new JSONArray();
+
+            for (FieldTrackingQueueDb.QueueItem event : events) {
+                eventArray.put(new JSONObject(event.payload));
+            }
+
+            JSONObject payload = new JSONObject();
+            payload.put("events", eventArray);
+
+            int code = postJson(
+                getApiUrl("/field-tracking/events"),
+                payload.toString(),
+                accessToken
+            );
+
+            if (code == HttpURLConnection.HTTP_UNAUTHORIZED && refreshAccessToken()) {
+                code = postJson(
+                    getApiUrl("/field-tracking/events"),
+                    payload.toString(),
+                    accessToken
+                );
+            }
+
+            if (code < 200 || code >= 300) {
+                android.util.Log.w(
+                    "FieldTracking",
+                    "Queued event upload failed. HTTP " + code
+                );
+                return false;
+            }
+
+            queueDb.deleteEventsThrough(
+                events.get(events.size() - 1).id
+            );
+        }
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "Unable to flush queued tracking events.",
+            error
+        );
+        return false;
+    }
+}
+
+private void sendHeartbeat() {
+    if (stoppingForFlush || sessionId <= 0) return;
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("session_id", sessionId);
+            payload.put("status", "ACTIVE");
+            payload.put("gps_status", isGpsEnabled() ? "ENABLED" : "DISABLED");
+            payload.put("network_status", isNetworkAvailable() ? "CONNECTED" : "OFFLINE");
+            payload.put("location_permission_status", hasLocationPermission() ? "GRANTED" : "REVOKED");
+            payload.put("last_heartbeat_at", new java.util.Date().toInstant().toString());
+            payload.put("last_gps_point_at",
+                lastGpsCapturedAt > 0
+                    ? new java.util.Date(lastGpsCapturedAt).toInstant().toString()
+                    : JSONObject.NULL);
+            payload.put("last_successful_sync_at",
+                lastSuccessfulSyncAt > 0
+                    ? new java.util.Date(lastSuccessfulSyncAt).toInstant().toString()
+                    : JSONObject.NULL);
+            if (lastAcceptedLocation != null) {
+                payload.put("last_known_latitude", lastAcceptedLocation.getLatitude());
+                payload.put("last_known_longitude", lastAcceptedLocation.getLongitude());
+            }
+            BatteryManager batteryManager =
+                (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+            if (batteryManager != null) {
+                int battery = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                payload.put("battery_level", battery);
+            }
+        } catch (Exception error) {
+            android.util.Log.w("FieldTracking", "Unable to build heartbeat.", error);
+            return;
+        }
+
+        queueExecutor.execute(() -> {
+            if (stoppingForFlush) return;
+            try {
+                int code = postJson(
+                    getApiUrl("/field-tracking/heartbeat"),
+                    payload.toString(),
+                    accessToken
+                );
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED && refreshAccessToken()) {
+                    code = postJson(
+                        getApiUrl("/field-tracking/heartbeat"),
+                        payload.toString(),
+                        accessToken
+                    );
+                }
+                if (code >= 200 && code < 300) lastSuccessfulSyncAt = System.currentTimeMillis();
+                else enqueueTrackingEvent("NETWORK_OFFLINE", "Network heartbeat upload failed", "device");
+            } catch (Exception error) {
+                enqueueTrackingEvent("NETWORK_OFFLINE", "Network heartbeat upload failed", "device");
+            }
+        });
+    }
+
+    private boolean isGpsEnabled() {
+        return locationManager != null &&
+            (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+             locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+    }
+
+    private boolean isNetworkAvailable() {
+        ConnectivityManager connectivity =
+            (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (connectivity == null) return false;
+        android.net.Network network = connectivity.getActiveNetwork();
+        if (network == null) return false;
+        NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
+        return capabilities != null &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    private boolean hasLocationPermission() {
+        return getContextCompatCheck(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            getContextCompatCheck(Manifest.permission.ACCESS_COARSE_LOCATION);
+    }
+
+    private boolean getContextCompatCheck(String permission) {
+        return androidx.core.content.ContextCompat.checkSelfPermission(this, permission)
+            == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void enqueueTrackingEvent(String eventType, String reason, String source) {
+        JSONObject event = new JSONObject();
+        try {
+            event.put("session_id", sessionId);
+            event.put("device_event_id",
+                eventType.equals("MANUALLY_STOPPED")
+    ? sessionId + "-MANUALLY_STOPPED"
+    : sessionId + "-" + eventType + "-" + System.currentTimeMillis());
+            event.put("event_type", eventType);
+            event.put("reason", reason);
+            event.put("source", source);
+            event.put("classification", "confirmed");
+            event.put("device_timestamp", new java.util.Date().toInstant().toString());
+            if (lastAcceptedLocation != null) {
+                event.put("last_known_latitude", lastAcceptedLocation.getLatitude());
+                event.put("last_known_longitude", lastAcceptedLocation.getLongitude());
+            }
+            event.put("last_gps_point_at",
+                lastGpsCapturedAt > 0
+                    ? new java.util.Date(lastGpsCapturedAt).toInstant().toString()
+                    : JSONObject.NULL);
+            event.put("last_heartbeat_at",
+                new java.util.Date().toInstant().toString());
+        } catch (Exception error) {
+            return;
+        }
+        queueDb.enqueueEvent(event);
     }
 
     private int postJson(String endpoint, String body, String token) throws Exception {
@@ -426,21 +696,32 @@ resumeAfterDrain();
         queueExecutor.schedule(this::flushQueue, delaySeconds, java.util.concurrent.TimeUnit.SECONDS);
     }
 
-    public void flushBeforeStop(FlushCallback callback) {
-        mainHandler.post(() -> {
-            pauseLocationUpdates();
-queueExecutor.execute(() -> flushQueueFully(callback));
-        });
-    }
+public void flushBeforeStop(FlushCallback callback) {
+    mainHandler.post(() -> {
+stoppingForFlush = true;
+manualStopInProgress = false;
 
-    private void flushQueueFully(FlushCallback callback) {
-        try {
-            while (true) {
-                List<FieldTrackingQueueDb.QueueItem> batch = queueDb.getBatch(UPLOAD_BATCH_SIZE);
-                if (batch.isEmpty()) {
-                    mainHandler.post(() -> callback.onComplete(true));
-                    return;
-                }
+        pauseLocationUpdates();
+
+        queueExecutor.execute(() -> {
+            enqueueTrackingEvent(
+                "MANUALLY_STOPPED",
+                "Employee stopped tracking",
+                "android"
+            );
+
+            flushQueueFully(callback);
+        });
+    });
+}
+private void flushQueueFully(FlushCallback callback) {
+    try {
+        while (true) {
+            // First upload all pending GPS points.
+            List<FieldTrackingQueueDb.QueueItem> batch =
+                queueDb.getBatch(UPLOAD_BATCH_SIZE);
+
+            if (!batch.isEmpty()) {
                 if (!uploadBatch(batch)) {
                     mainHandler.post(() -> {
                         resumeLocationUpdates();
@@ -448,18 +729,55 @@ queueExecutor.execute(() -> flushQueueFully(callback));
                     });
                     return;
                 }
-                queueDb.deleteThrough(batch.get(batch.size() - 1).id);
+
+                queueDb.deleteThrough(
+                    batch.get(batch.size() - 1).id
+                );
+
+                continue;
             }
-        } catch (Exception error) {
-            android.util.Log.e("FieldTracking", "Unable to flush GPS points before stopping.", error);
-            mainHandler.post(() -> {
-                resumeLocationUpdates();
-                callback.onComplete(false);
-            });
+
+            // Then upload all pending tracking events.
+            if (!flushQueuedEvents()) {
+                mainHandler.post(() -> {
+                    resumeLocationUpdates();
+                    callback.onComplete(false);
+                });
+                return;
+            }
+
+            // Confirm both queues are empty before allowing stop.
+            List<FieldTrackingQueueDb.QueueItem> remainingGps =
+                queueDb.getBatch(1);
+
+            List<FieldTrackingQueueDb.QueueItem> remainingEvents =
+                queueDb.getEventBatch(1);
+
+if (remainingGps.isEmpty() && remainingEvents.isEmpty()) {
+    lastSuccessfulSyncAt = System.currentTimeMillis();
+    manualStopInProgress = true;
+
+    mainHandler.post(() -> callback.onComplete(true));
+    return;
+}
         }
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "Unable to flush tracking queues before stopping.",
+            error
+        );
+
+        mainHandler.post(() -> {
+            resumeLocationUpdates();
+            callback.onComplete(false);
+        });
     }
+}
 
     public void resumeLocationUpdates() {
+        stoppingForFlush = false;
+manualStopInProgress = false;
         if (queueDb.getCount() >= MAX_QUEUED_POINTS) {
             pauseForFullQueue();
             return;
@@ -518,6 +836,13 @@ queueExecutor.execute(() -> flushQueueFully(callback));
 
     @Override
     public void onDestroy() {
+       if (!manualStopInProgress) {
+    enqueueTrackingEvent(
+        "SERVICE_STOPPED",
+        "Tracking foreground service stopped",
+        "android"
+    );
+}
         pauseLocationUpdates();
         if (locationManager != null) locationManager.removeUpdates(this);
         if (runningService == this) runningService = null;

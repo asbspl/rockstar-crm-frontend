@@ -83,6 +83,16 @@ export interface DailyTrackingSummary {
   stop_count: number;
   stop_duration_seconds: number;
   lead_count: number;
+  interruption_count?: number;
+  interruption_duration_seconds?: number;
+  interruption_details?: Array<{
+    status: string;
+    reason: string | null;
+    started_at: string;
+    detected_at: string;
+    resumed_at: string | null;
+    duration_seconds: number;
+  }>;
 }
 
 export interface DailyTrackingSession {
@@ -169,6 +179,8 @@ export interface LiveEmployee {
   longitude: number | null;
   accuracy_meters: number | null;
   captured_at: string | null;
+  heading_degrees?: number | null;
+  speed_mps?: number | null;
   status: string;
   stops: Array<{ latitude: number; longitude: number; started_at: string; ended_at: string | null; duration_seconds: number }>;
 }
@@ -182,6 +194,22 @@ export interface TrackingEmployee {
   employee_id: number;
   employee_name: string;
   employee_code: string;
+}
+
+export interface TrackingAlert {
+  id: number;
+  employee_id: number;
+  employee_name: string;
+  employee_code: string;
+  session_id: number | null;
+  event_id: number | null;
+  interruption_id: number | null;
+  event_type: string;
+  status: "open" | "resolved";
+  title: string;
+  classification: "confirmed" | "inferred";
+  server_detected_at: string;
+  resolved_at: string | null;
 }
 
 interface ApiResponse<T> {
@@ -395,4 +423,17 @@ export async function downloadTrackingReport(params?: { employee_id?: number; st
   link.download = "field-tracking-report.csv";
   link.click();
   window.URL.revokeObjectURL(url);
+}
+
+export async function getTrackingAlerts(params?: {
+  status?: "open" | "resolved";
+  event_type?: string;
+  employee_id?: number;
+  date?: string;
+}) {
+  const response = await apiClient.get<ApiResponse<TrackingAlert[]>>(
+    "/api/field-tracking/alerts",
+    { params }
+  );
+  return response.data.data;
 }

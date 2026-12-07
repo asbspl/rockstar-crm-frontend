@@ -3,6 +3,7 @@ package com.rockstar.crm;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -12,6 +13,8 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "FieldTracking")
 public class FieldTrackingPlugin extends Plugin {
@@ -57,13 +60,25 @@ public class FieldTrackingPlugin extends Plugin {
         call.resolve(result);
     }
 
-    @PluginMethod
-    public void stop(PluginCall call) {
-        getContext().stopService(new Intent(getContext(), FieldTrackingService.class));
-        JSObject result = new JSObject();
-        result.put("stopped", true);
-        call.resolve(result);
-    }
+@PluginMethod
+public void stop(PluginCall call) {
+    getContext().stopService(
+        new Intent(getContext(), FieldTrackingService.class)
+    );
+
+    getContext()
+        .getSharedPreferences("field_tracking", android.content.Context.MODE_PRIVATE)
+        .edit()
+        .remove("session_id")
+        .remove("api_base_url")
+        .remove("access_token")
+        .remove("refresh_token")
+        .apply();
+
+    JSObject result = new JSObject();
+    result.put("stopped", true);
+    call.resolve(result);
+}
 
     @PluginMethod
     public void flushBeforeStop(PluginCall call) {
@@ -87,6 +102,14 @@ public class FieldTrackingPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openBatteryOptimizationSettings(PluginCall call) {
+        Intent intent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+        call.resolve();
+    }
+
+    @PluginMethod
     public void openAppSettings(PluginCall call) {
         Intent intent = new Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -95,5 +118,24 @@ public class FieldTrackingPlugin extends Plugin {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         getContext().startActivity(intent);
         call.resolve();
+    }
+        @PluginMethod
+    public void getDiagnostics(PluginCall call) {
+        try {
+            SharedPreferences prefs = getContext().getSharedPreferences(
+                "field_tracking",
+                android.content.Context.MODE_PRIVATE
+            );
+
+            String rawLogs = prefs.getString("gps_diagnostics", "[]");
+            org.json.JSONArray logs = new org.json.JSONArray(rawLogs);
+
+            JSObject result = new JSObject();
+            result.put("logs", logs);
+            call.resolve(result);
+
+        } catch (Exception error) {
+            call.reject("Unable to read GPS diagnostics", error);
+        }
     }
 }

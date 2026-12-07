@@ -40,6 +40,45 @@
     border: 0;
 }
 
+.ft-bike-marker {
+    background: transparent;
+    border: 0;
+}
+
+.ft-bike-marker-shell {
+    width: 52px;
+    height: 52px;
+    filter: drop-shadow(0 4px 7px rgba(15, 23, 42, .38));
+    transform-origin: 26px 26px;
+    transition: transform 700ms linear;
+}
+
+.ft-bike-marker-shell svg {
+    width: 52px;
+    height: 52px;
+    display: block;
+}
+
+.ft-bike-marker-shell.is-selected {
+    border-radius: 50%;
+    box-shadow: 0 0 0 5px rgba(37, 99, 235, .32), 0 0 18px rgba(37, 99, 235, .75);
+}
+
+.ft-follow-control {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid #e2e8f0;
+    color: #475569;
+    font-size: 12px;
+}
+
+.ft-follow-control .ft-button.is-active {
+    background: #2563eb;
+    color: #fff;
+}
+
 .ft-stop-marker span {
     display: grid;
     place-items: center;
@@ -924,4 +963,12 @@
   .ft-table-wrap::-webkit-scrollbar-track {
     background: #f1f5f9;
   }
+}
+
+.ft-route-status{
+    display:none;
+}
+
+.diagnostics-btn{
+    display:none;
 }

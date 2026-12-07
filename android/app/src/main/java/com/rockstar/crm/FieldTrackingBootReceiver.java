@@ -1,0 +1,31 @@
+package com.rockstar.crm;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+
+public class FieldTrackingBootReceiver extends BroadcastReceiver {
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
+        SharedPreferences prefs = context.getSharedPreferences("field_tracking", Context.MODE_PRIVATE);
+        int sessionId = prefs.getInt("session_id", 0);
+        String apiBaseUrl = prefs.getString("api_base_url", null);
+        String accessToken = prefs.getString("access_token", null);
+        String refreshToken = prefs.getString("refresh_token", null);
+        if (sessionId <= 0 || apiBaseUrl == null || accessToken == null) return;
+
+        Intent serviceIntent = new Intent(context, FieldTrackingService.class);
+        serviceIntent.putExtra("session_id", sessionId);
+        serviceIntent.putExtra("api_base_url", apiBaseUrl);
+        serviceIntent.putExtra("access_token", accessToken);
+        serviceIntent.putExtra("refresh_token", refreshToken);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(serviceIntent);
+        } else {
+            context.startService(serviceIntent);
+        }
+    }
+}

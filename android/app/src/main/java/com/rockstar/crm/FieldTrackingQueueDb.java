@@ -15,8 +15,9 @@ import java.util.Set;
 
 final class FieldTrackingQueueDb extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "field_tracking_queue.db";
-    private static final int DATABASE_VERSION = 2;
+    private static final int DATABASE_VERSION = 3;
     private static final String TABLE_NAME = "queued_points";
+    private static final String EVENT_TABLE_NAME = "queued_events";
 
     static final class QueueItem {
         final long id;
@@ -39,6 +40,7 @@ final class FieldTrackingQueueDb extends SQLiteOpenHelper {
             " (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, device_point_id TEXT)"
         );
         createDevicePointIndex(database);
+        createEventTable(database);
     }
 
     @Override
@@ -77,6 +79,19 @@ final class FieldTrackingQueueDb extends SQLiteOpenHelper {
             }
             createDevicePointIndex(database);
         }
+        if (oldVersion < 3) createEventTable(database);
+    }
+
+    private static void createEventTable(SQLiteDatabase database) {
+        database.execSQL(
+            "CREATE TABLE IF NOT EXISTS " + EVENT_TABLE_NAME +
+            " (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, device_event_id TEXT)"
+        );
+        database.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS queued_events_device_event_id_unique " +
+            "ON " + EVENT_TABLE_NAME + "(device_event_id) " +
+            "WHERE device_event_id IS NOT NULL AND device_event_id != ''"
+        );
     }
 
     private static void createDevicePointIndex(SQLiteDatabase database) {
@@ -148,5 +163,35 @@ final class FieldTrackingQueueDb extends SQLiteOpenHelper {
 
     synchronized void deleteThrough(long id) {
         getWritableDatabase().delete(TABLE_NAME, "id <= ?", new String[] { String.valueOf(id) });
+    }
+
+    synchronized boolean enqueueEvent(JSONObject event) {
+        SQLiteDatabase database = getWritableDatabase();
+        String eventId = event.optString("device_event_id", "");
+        ContentValues values = new ContentValues();
+        values.put("payload", event.toString());
+        if (!eventId.isEmpty()) values.put("device_event_id", eventId);
+        long result = database.insertWithOnConflict(
+            "queued_events", null, values,
+            !eventId.isEmpty() ? SQLiteDatabase.CONFLICT_IGNORE : SQLiteDatabase.CONFLICT_NONE
+        );
+        return result != -1;
+    }
+
+    synchronized List<QueueItem> getEventBatch(int maximumSize) {
+        List<QueueItem> items = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+            "SELECT id, payload FROM queued_events ORDER BY id LIMIT ?",
+            new String[] { String.valueOf(maximumSize) }
+        )) {
+            while (cursor.moveToNext()) {
+                items.add(new QueueItem(cursor.getLong(0), cursor.getString(1)));
+            }
+        }
+        return items;
+    }
+
+    synchronized void deleteEventsThrough(long id) {
+        getWritableDatabase().delete("queued_events", "id <= ?", new String[] { String.valueOf(id) });
     }
 }
