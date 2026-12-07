@@ -20,10 +20,22 @@ import org.json.JSONObject;
 public class FieldTrackingPlugin extends Plugin {
     @PluginMethod
     public void start(PluginCall call) {
-        Integer sessionId = call.getInt("sessionId");
-        String apiBaseUrl = call.getString("apiBaseUrl");
-        String accessToken = call.getString("accessToken");
-        String refreshToken = call.getString("refreshToken", "");
+Object rawSessionId = call.getData().opt("sessionId");
+Integer sessionId = null;
+
+if (rawSessionId instanceof Number) {
+    sessionId = ((Number) rawSessionId).intValue();
+} else if (rawSessionId instanceof String) {
+    try {
+        sessionId = Integer.parseInt((String) rawSessionId);
+    } catch (NumberFormatException ignored) {
+        sessionId = null;
+    }
+}
+
+String apiBaseUrl = call.getString("apiBaseUrl");
+String accessToken = call.getString("accessToken");
+String refreshToken = call.getString("refreshToken", "");
         if (sessionId == null || sessionId <= 0 ||
                 apiBaseUrl == null || apiBaseUrl.trim().isEmpty() ||
                 accessToken == null || accessToken.trim().isEmpty()) {
