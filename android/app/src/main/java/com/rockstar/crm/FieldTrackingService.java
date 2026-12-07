@@ -481,61 +481,115 @@ private boolean flushQueuedEvents() {
     }
 }
 
+
 private void sendHeartbeat() {
     if (stoppingForFlush || sessionId <= 0) return;
-        JSONObject payload = new JSONObject();
-        try {
-            payload.put("session_id", sessionId);
-            payload.put("status", "ACTIVE");
-            payload.put("gps_status", isGpsEnabled() ? "ENABLED" : "DISABLED");
-            payload.put("network_status", isNetworkAvailable() ? "CONNECTED" : "OFFLINE");
-            payload.put("location_permission_status", hasLocationPermission() ? "GRANTED" : "REVOKED");
-            payload.put("last_heartbeat_at", new java.util.Date().toInstant().toString());
-            payload.put("last_gps_point_at",
-                lastGpsCapturedAt > 0
-                    ? new java.util.Date(lastGpsCapturedAt).toInstant().toString()
-                    : JSONObject.NULL);
-            payload.put("last_successful_sync_at",
-                lastSuccessfulSyncAt > 0
-                    ? new java.util.Date(lastSuccessfulSyncAt).toInstant().toString()
-                    : JSONObject.NULL);
-            if (lastAcceptedLocation != null) {
-                payload.put("last_known_latitude", lastAcceptedLocation.getLatitude());
-                payload.put("last_known_longitude", lastAcceptedLocation.getLongitude());
-            }
-            BatteryManager batteryManager =
-                (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
-            if (batteryManager != null) {
-                int battery = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-                payload.put("battery_level", battery);
-            }
-        } catch (Exception error) {
-            android.util.Log.w("FieldTracking", "Unable to build heartbeat.", error);
-            return;
+
+    JSONObject payload = new JSONObject();
+    try {
+        payload.put("session_id", sessionId);
+        payload.put("status", "ACTIVE");
+        payload.put("gps_status", isGpsEnabled() ? "ENABLED" : "DISABLED");
+        payload.put("network_status", isNetworkAvailable() ? "CONNECTED" : "OFFLINE");
+        payload.put("location_permission_status", hasLocationPermission() ? "GRANTED" : "REVOKED");
+        payload.put("last_heartbeat_at", new java.util.Date().toInstant().toString());
+        payload.put("last_gps_point_at",
+            lastGpsCapturedAt > 0
+                ? new java.util.Date(lastGpsCapturedAt).toInstant().toString()
+                : JSONObject.NULL);
+        payload.put("last_successful_sync_at",
+            lastSuccessfulSyncAt > 0
+                ? new java.util.Date(lastSuccessfulSyncAt).toInstant().toString()
+                : JSONObject.NULL);
+
+        if (lastAcceptedLocation != null) {
+            payload.put("last_known_latitude", lastAcceptedLocation.getLatitude());
+            payload.put("last_known_longitude", lastAcceptedLocation.getLongitude());
         }
 
-        queueExecutor.execute(() -> {
-            if (stoppingForFlush) return;
-            try {
-                int code = postJson(
-                    getApiUrl("/field-tracking/heartbeat"),
-                    payload.toString(),
-                    accessToken
+        BatteryManager batteryManager =
+            (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+
+        if (batteryManager != null) {
+            int battery = batteryManager.getIntProperty(
+                BatteryManager.BATTERY_PROPERTY_CAPACITY
+            );
+            payload.put("battery_level", battery);
+        }
+    } catch (Exception error) {
+        android.util.Log.w(
+            "FieldTracking",
+            "Unable to build heartbeat.",
+            error
+        );
+        return;
+    }
+
+    queueExecutor.execute(() -> {
+        if (stoppingForFlush) return;
+
+        String endpoint = getApiUrl("/field-tracking/heartbeat");
+
+        try {
+            int code = postJson(endpoint, payload.toString(), accessToken);
+
+            if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                android.util.Log.w(
+                    "FieldTracking",
+                    "Heartbeat returned HTTP 401. Attempting token refresh."
                 );
-                if (code == HttpURLConnection.HTTP_UNAUTHORIZED && refreshAccessToken()) {
-                    code = postJson(
-                        getApiUrl("/field-tracking/heartbeat"),
-                        payload.toString(),
-                        accessToken
+
+                if (refreshAccessToken()) {
+                    code = postJson(endpoint, payload.toString(), accessToken);
+                } else {
+                    android.util.Log.e(
+                        "FieldTracking",
+                        "Heartbeat failed: token refresh unsuccessful."
                     );
                 }
-                if (code >= 200 && code < 300) lastSuccessfulSyncAt = System.currentTimeMillis();
-                else enqueueTrackingEvent("NETWORK_OFFLINE", "Network heartbeat upload failed", "device");
-            } catch (Exception error) {
-                enqueueTrackingEvent("NETWORK_OFFLINE", "Network heartbeat upload failed", "device");
             }
-        });
-    }
+
+            if (code >= 200 && code < 300) {
+                lastSuccessfulSyncAt = System.currentTimeMillis();
+
+                android.util.Log.d(
+                    "FieldTracking",
+                    "Heartbeat synchronized. HTTP " + code
+                );
+            } else {
+                android.util.Log.e(
+                    "FieldTracking",
+                    "Heartbeat upload failed. HTTP " + code
+                    + ", networkAvailable=" + isNetworkAvailable()
+                    + ", sessionId=" + sessionId
+                );
+
+                enqueueTrackingEvent(
+                    "NETWORK_OFFLINE",
+                    "Network heartbeat upload failed",
+                    "device"
+                );
+            }
+        } catch (Exception error) {
+            android.util.Log.e(
+                "FieldTracking",
+                "Heartbeat request exception. Type="
+                    + error.getClass().getSimpleName()
+                    + ", message=" + error.getMessage()
+                    + ", networkAvailable=" + isNetworkAvailable()
+                    + ", sessionId=" + sessionId,
+                error
+            );
+
+            enqueueTrackingEvent(
+                "NETWORK_OFFLINE",
+                "Network heartbeat upload failed",
+                "device"
+            );
+        }
+    });
+}
+
 
     private boolean isGpsEnabled() {
         return locationManager != null &&
