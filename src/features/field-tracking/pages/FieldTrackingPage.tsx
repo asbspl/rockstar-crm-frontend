@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+﻿import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
@@ -478,51 +478,16 @@ const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
 const loadGpsDiagnostics = async () => {
   try {
     setDiagnosticsLoading(true);
-
-    if (!navigator.geolocation) {
-      setError("Browser Geolocation supported nahi.");
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const log = {
-          provider: "BROWSER_GPS",
-          accuracy: position.coords.accuracy,
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          captured_at: position.timestamp,
-          accepted: true,
-          reason: "BROWSER_LOCATION_RECEIVED",
-        };
-
-        setGpsDiagnostics((previous) => [...previous, log].slice(-100));
-        setDiagnosticsOpen(true);
-        setDiagnosticsLoading(false);
-      },
-      (error) => {
-        const log = {
-          provider: "BROWSER_GPS",
-          accuracy: null,
-          latitude: 0,
-          longitude: 0,
-          captured_at: Date.now(),
-          accepted: false,
-          reason: error.message,
-        };
-
-        setGpsDiagnostics((previous) => [...previous, log].slice(-100));
-        setDiagnosticsOpen(true);
-        setDiagnosticsLoading(false);
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0,
-      }
-    );
-  } catch {
-    setError("Browser GPS diagnostics failed.");
+    setError('');
+    const result = await FieldTrackingNative.getDiagnostics();
+    const logs = Array.isArray(result.logs) ? result.logs : [];
+    setGpsDiagnostics(logs);
+    setDiagnosticsOpen(true);
+    setNotice('Native GPS diagnostics loaded: ' + logs.length + ' records.');
+  } catch (error) {
+    console.error('Native GPS diagnostics failed:', error);
+    setError('Native GPS diagnostics read hot nahi.');
+  } finally {
     setDiagnosticsLoading(false);
   }
 };
@@ -1822,7 +1787,7 @@ const schedule = (delay = hasActiveTracking ? 10000 : 60000) => {
                 type="search"
                 value={employeeSearch}
                 onChange={(event) => setEmployeeSearch(event.target.value)}
-                placeholder="Search employee by name…"
+                placeholder="Search employee by nameâ€¦"
                 aria-label="Search employee by name"
               />
             </label>
@@ -1886,7 +1851,7 @@ const schedule = (delay = hasActiveTracking ? 10000 : 60000) => {
               }) : (
                 <div className="ft-employee-empty" role="status">
                   {employeeListState === "loading"
-                    ? "Loading employees…"
+                    ? "Loading employeesâ€¦"
                     : employeeListState === "error"
                       ? "Unable to load employees. See the error message above and try again."
                       : trackingEmployees.length
@@ -1929,7 +1894,7 @@ const hasRoadGeometry = Boolean(
                   : "Road route unavailable";
               return (
                 <div key={`${segment.employee_id}-${segment.session_id}`}>
-                  <strong>{segment.employee_name}</strong> · Session {segment.session_id}: {message}
+                  <strong>{segment.employee_name}</strong> Â· Session {segment.session_id}: {message}
                 </div>
               );
             })}
@@ -2399,7 +2364,7 @@ const matchedPositions = matched &&
               >
                 Capture Shop/Site Photo
               </button>
-              {cameraRequesting && <span>Requesting camera permission…</span>}
+              {cameraRequesting && <span>Requesting camera permissionâ€¦</span>}
 {cameraStream && (
   <div className="ft-camera-capture">
     <video
@@ -2440,7 +2405,7 @@ const matchedPositions = matched &&
               {shopPhotoPreview && <img className="ft-photo-preview" src={shopPhotoPreview} alt="Captured shop or site" />}
               {photoUploadState === "uploading" && (
                 <div>
-                  <span>Uploading photo… {uploadProgress}%</span>
+                  <span>Uploading photoâ€¦ {uploadProgress}%</span>
                   <progress max="100" value={uploadProgress}>{uploadProgress}%</progress>
                 </div>
               )}
