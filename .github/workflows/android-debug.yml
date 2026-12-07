@@ -1,4 +1,4 @@
-﻿name: Android Debug APK
+name: Android Debug APK
 
 on:
   workflow_dispatch:
@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - master
+      - field-tracking-development-fe-0212
 
 permissions:
   contents: read
