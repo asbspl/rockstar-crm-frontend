@@ -139,6 +139,22 @@ export interface MatchedRouteSession {
   } | null;
   match_confidence: number | null;
   matched_point_count: number;
+
+  recovered_segments?: Array<{
+    gap_key: string;
+    start_point_id: number;
+    end_point_id: number;
+    geometry: {
+      type: "LineString";
+      coordinates: number[][];
+    };
+    distance_meters: number;
+    duration_seconds: number;
+    recovered_at: string | null;
+  }>;
+
+  recovery_pending?: boolean;
+  recovery_next_attempt_at?: string | null;
 }
 
 export interface DailyMatchedRoutes {

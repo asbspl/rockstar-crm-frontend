@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
@@ -597,8 +597,10 @@ const gpsUploadInFlightRef = useRef(false);
   const matchedRouteRequestSignature =
     `${dailyMapRequestKey}:${dailyMapRouteSignature}`;
 
+
   useEffect(() => {
     if (!hasDailyMap) return;
+
     let active = true;
     let retryTimer: number | null = null;
     const requestSignature = matchedRouteRequestSignature;
@@ -608,23 +610,42 @@ const gpsUploadInFlightRef = useRef(false);
       canAdminView ? selectedEmployeeIds : undefined
     )
       .then((data) => {
-        if (active) {
-          setMatchedRoutesResult({ requestSignature, data });
-        }
-      })
-      .catch((reason) => {
-        if (active) {
-          setMatchedRoutesResult({ requestSignature, data: null });
-          setError(getErrorMessage(reason, "Unable to load road-matched routes."));
+        if (!active) return;
+
+        setMatchedRoutesResult({ requestSignature, data });
+
+        // Retry only while at least one route-gap recovery is pending.
+        const hasPendingRecovery = data.employees?.some((employee) =>
+          employee.sessions?.some(
+            (session) => session.recovery_pending === true
+          )
+        );
+
+        if (hasPendingRecovery) {
           retryTimer = window.setTimeout(
             () => setMatchedRouteRetry((attempt) => attempt + 1),
             30000
           );
         }
+      })
+      .catch((reason) => {
+        if (!active) return;
+
+        setMatchedRoutesResult({ requestSignature, data: null });
+        setError(getErrorMessage(reason, "Unable to load road-matched routes."));
+
+        retryTimer = window.setTimeout(
+          () => setMatchedRouteRetry((attempt) => attempt + 1),
+          30000
+        );
       });
+
     return () => {
       active = false;
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
+
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
     };
   }, [
     hasDailyMap,
@@ -635,6 +656,7 @@ const gpsUploadInFlightRef = useRef(false);
     canAdminView,
     matchedRouteRetry,
   ]);
+
   useEffect(() => {
     if (!cameraVideoRef.current || !cameraStream) return;
     cameraVideoRef.current.srcObject = cameraStream;
@@ -1563,9 +1585,40 @@ const schedule = (delay = hasActiveTracking ? 10000 : 60000) => {
                 )
             )
             : [],
+
+            recoveredSegments: (session.recovered_segments || []).flatMap((recovery) => {
+              const coordinates = recovery.geometry?.coordinates;
+
+              if (
+                recovery.geometry?.type !== "LineString" ||
+                !Array.isArray(coordinates)
+              ) {
+                return [];
+              }
+
+              const positions = coordinates
+                .filter(
+                  (coordinate) =>
+                    Array.isArray(coordinate) &&
+                    Number.isFinite(Number(coordinate[0])) &&
+                    Number(coordinate[0]) >= -180 &&
+                    Number(coordinate[0]) <= 180 &&
+                    Number.isFinite(Number(coordinate[1])) &&
+                    Number(coordinate[1]) >= -90 &&
+                    Number(coordinate[1]) <= 90
+                )
+                .map(
+                  (coordinate) =>
+                    [Number(coordinate[1]), Number(coordinate[0])] as [number, number]
+                );
+
+              return positions.length >= 2 ? [positions] : [];
+            }),
         }))
     );
   }, [matchedRoutesResult, matchedRouteRequestSignature]);
+
+
 
   const dailyStops = useMemo(() => {
     const stops = dailyEmployees.flatMap((employee) => employee.sessions.flatMap((trackingSession) =>
@@ -1798,7 +1851,7 @@ const schedule = (delay = hasActiveTracking ? 10000 : 60000) => {
                 type="search"
                 value={employeeSearch}
                 onChange={(event) => setEmployeeSearch(event.target.value)}
-                placeholder="Search employee by nameâ€¦"
+                placeholder="Search employee by name…"
                 aria-label="Search employee by name"
               />
             </label>
@@ -1862,7 +1915,7 @@ const schedule = (delay = hasActiveTracking ? 10000 : 60000) => {
               }) : (
                 <div className="ft-employee-empty" role="status">
                   {employeeListState === "loading"
-                    ? "Loading employeesâ€¦"
+                    ? "Loading employees…"
                     : employeeListState === "error"
                       ? "Unable to load employees. See the error message above and try again."
                       : trackingEmployees.length
@@ -1890,11 +1943,17 @@ const schedule = (delay = hasActiveTracking ? 10000 : 60000) => {
                 candidate.employee_id === segment.employee_id &&
                 candidate.session_id === segment.session_id
               );
-const hasRoadGeometry = Boolean(
+const hasMatchedGeometry = Boolean(
   route &&
   ["matched", "partial_match"].includes(route.match_status) &&
   route.segments.some((line) => line.length > 1)
 );
+
+const hasRecoveredGeometry = Boolean(
+  route?.recoveredSegments?.some((line) => line.length > 1)
+);
+
+const hasRoadGeometry = hasMatchedGeometry || hasRecoveredGeometry;
               if (hasRoadGeometry && route?.match_status === "matched") return null;
 
               const pending = matchedRoutesResult?.requestSignature !== matchedRouteRequestSignature;
@@ -1905,7 +1964,7 @@ const hasRoadGeometry = Boolean(
                   : "Road route unavailable";
               return (
                 <div key={`${segment.employee_id}-${segment.session_id}`}>
-                  <strong>{segment.employee_name}</strong> Â· Session {segment.session_id}: {message}
+                  <strong>{segment.employee_name}</strong> · Session {segment.session_id}: {message}
                 </div>
               );
             })}
@@ -1968,24 +2027,44 @@ const matchedPositions = matched &&
         )
     )
   : [];
+const recoveredPositions = matched?.recoveredSegments || [];
 
-            if (matchedPositions.length > 0) {
-              return matchedPositions.map((positions, index) => (
-                  <Polyline
-                    key={`${sessionKey}-matched-${index}`}
-                    positions={positions}
-                    pathOptions={{
-                      color: getEmployeeColor(segment.employee_id),
-                      weight: 5,
-                      opacity: 0.9,
-                      lineCap: "round",
-                      lineJoin: "round",
-                    }}
-                  />
-              ));
-            }
+if (
+  matchedPositions.length > 0 ||
+  recoveredPositions.length > 0
+) {
+  return [
+    ...matchedPositions.map((positions, index) => (
+      <Polyline
+        key={`${sessionKey}-matched-${index}`}
+        positions={positions}
+        pathOptions={{
+          color: getEmployeeColor(segment.employee_id),
+          weight: 5,
+          opacity: 0.9,
+          lineCap: "round",
+          lineJoin: "round",
+        }}
+      />
+    )),
+    ...recoveredPositions.map((positions, index) => (
+      <Polyline
+        key={`${sessionKey}-recovered-${index}`}
+        positions={positions}
+        pathOptions={{
+          color: getEmployeeColor(segment.employee_id),
+          weight: 5,
+          opacity: 0.85,
+          dashArray: "10 8",
+          lineCap: "round",
+          lineJoin: "round",
+        }}
+      />
+    )),
+  ];
+}
 
-            return null;
+return null;
           })}
           {dailyStops.map((stop) => (
             Number.isFinite(Number(stop.latitude)) && Number.isFinite(Number(stop.longitude)) && (
@@ -2375,7 +2454,7 @@ const matchedPositions = matched &&
               >
                 Capture Shop/Site Photo
               </button>
-              {cameraRequesting && <span>Requesting camera permissionâ€¦</span>}
+              {cameraRequesting && <span>Requesting camera permission…</span>}
 {cameraStream && (
   <div className="ft-camera-capture">
     <video
@@ -2416,7 +2495,7 @@ const matchedPositions = matched &&
               {shopPhotoPreview && <img className="ft-photo-preview" src={shopPhotoPreview} alt="Captured shop or site" />}
               {photoUploadState === "uploading" && (
                 <div>
-                  <span>Uploading photoâ€¦ {uploadProgress}%</span>
+                  <span>Uploading photo… {uploadProgress}%</span>
                   <progress max="100" value={uploadProgress}>{uploadProgress}%</progress>
                 </div>
               )}
