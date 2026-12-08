@@ -36,7 +36,7 @@ import { getRouteReadPermissions } from "../config/permissions";
 const router = createBrowserRouter([
   {
     path: "/",
-    element: <Navigate to="/login" replace />,
+    element: <Navigate to="/dashboard" replace />,
   },
   {
     path: "/login",
@@ -274,10 +274,10 @@ const router = createBrowserRouter([
 
 
   // Redirect unknown URLs
-  {
-    path: "*",
-    element: <Navigate to="/login" replace />,
-  },
+{
+  path: "*",
+  element: <Navigate to="/dashboard" replace />,
+},
 ]);
 
 export default router;

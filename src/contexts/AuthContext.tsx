@@ -9,14 +9,13 @@ import {
 import { getApiErrorStatus } from "../api/error-handler";
 import {
   clearAccessToken,
-  clearRefreshToken,
   getAccessToken,
   getCurrentUser,
   loginWithEmail,
   logoutSession,
   refreshSession,
   setAccessToken,
-  setRefreshToken,
+
 } from "../features/auth/api/auth.api";
 import type { AuthState, AuthUser } from "./auth-context";
 import { authTokenStorage } from "../services/auth-token-storage.service";
@@ -106,14 +105,15 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [authState, setAuthState] = useState<AuthState>("initializing");
 
-  const clearSession = useCallback(() => {
+  const clearSession = useCallback(async () => {
     setUser(null);
     setRoles([]);
     setPermissions([]);
     setIsAuthenticated(false);
     setAuthState("unauthenticated");
+
     clearAccessToken();
-    clearRefreshToken();
+    await authTokenStorage.setRefreshToken(null);
   }, []);
 
   const applyUser = useCallback((value: unknown) => {
@@ -150,38 +150,58 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setIsLoading(true);
     setAuthState("initializing");
 
-
     try {
-await authTokenStorage.initialize();
-      const token = getAccessToken();
-      if (!token) {
-        clearSession();
-        return;
-      }
+      await authTokenStorage.initialize();
 
-      let currentUser: AuthUser;
-      try {
-        currentUser = await getCurrentUser();
-      } catch (error) {
-        if (getApiErrorStatus(error) !== 401) {
-          throw error;
+      let token = getAccessToken();
+
+      // Access token missing, but a persistent refresh token exists.
+      // Try restoring the session before sending the user to login.
+      if (!token) {
+        const storedRefreshToken = authTokenStorage.getRefreshToken();
+
+        if (!storedRefreshToken) {
+          await clearSession();
+          return;
         }
 
         const refreshed = await refreshSession();
-        const accessToken = refreshed.accessToken ?? refreshed.token;
-        if (!accessToken) {
+        const refreshedAccessToken =
+          refreshed.accessToken ?? refreshed.token;
+
+        if (!refreshedAccessToken) {
           throw new Error("Refresh response did not include an access token.");
         }
 
-        setAccessToken(accessToken);
-        setRefreshToken(refreshed.refreshToken ?? null);
-        currentUser = await getCurrentUser();
+        setAccessToken(refreshedAccessToken);
+
+        await authTokenStorage.setRefreshToken(
+          refreshed.refreshToken ?? storedRefreshToken,
+        );
+
+        token = refreshedAccessToken;
       }
 
+      const currentUser = await getCurrentUser();
       applyUser(currentUser);
     } catch (error) {
-      clearSession();
-      console.warn("Authentication initialization failed; the local session was cleared.");
+      const status = getApiErrorStatus(error);
+
+      if (status === 401) {
+        // Server has rejected the session.
+        await clearSession();
+      } else {
+        // Network/server error: preserve both tokens and allow retry.
+        setUser(null);
+        setRoles([]);
+        setPermissions([]);
+        setIsAuthenticated(false);
+        setAuthState("error");
+
+        console.warn(
+          "Unable to verify the saved session. The local tokens were preserved.",
+        );
+      }
     } finally {
       setIsLoading(false);
     }
@@ -200,13 +220,27 @@ await authTokenStorage.initialize();
         }
 
         setAccessToken(accessToken);
-        setRefreshToken(session.refreshToken ?? null);
+await authTokenStorage.setRefreshToken(
+  session.refreshToken ?? authTokenStorage.getRefreshToken(),
+);
 
         const currentUser = await getCurrentUser();
         applyUser(currentUser);
         return currentUser;
       } catch (error) {
-        clearSession();
+        if (getApiErrorStatus(error) === 401) {
+          await clearSession();
+        } else {
+          // Login may have succeeded but /me may have failed temporarily.
+          // Preserve the newly saved tokens for the next retry.
+          if (getAccessToken()) {
+            setAuthState("error");
+            setIsAuthenticated(false);
+          } else {
+            await clearSession();
+          }
+        }
+
         throw error;
       } finally {
         setIsLoading(false);
@@ -215,19 +249,20 @@ await authTokenStorage.initialize();
     [applyUser, clearSession],
   );
 
-  const logout = useCallback(async () => {
+    const logout = useCallback(async () => {
     try {
       await logoutSession();
     } finally {
-      clearSession();
+      await clearSession();
     }
   }, [clearSession]);
 
   const refresh = useCallback(async () => {
     const token = getAccessToken();
+    const storedRefreshToken = authTokenStorage.getRefreshToken();
 
-    if (!token) {
-      clearSession();
+    if (!token && !storedRefreshToken) {
+      await clearSession();
       return;
     }
 
@@ -235,20 +270,47 @@ await authTokenStorage.initialize();
 
     try {
       const session = await refreshSession();
-      const accessToken = session.token ?? session.accessToken ?? token;
+      const accessToken = session.token ?? session.accessToken;
+
+      if (!accessToken) {
+        throw new Error("Refresh response did not include an access token.");
+      }
 
       setAccessToken(accessToken);
-      setRefreshToken(session.refreshToken ?? null);
+
+      await authTokenStorage.setRefreshToken(
+        session.refreshToken ?? storedRefreshToken,
+      );
 
       const currentUser = await getCurrentUser();
       applyUser(currentUser);
     } catch (error) {
-      clearSession();
-      console.warn("Authentication refresh failed; the local session was cleared.");
+      if (getApiErrorStatus(error) === 401) {
+        await clearSession();
+      } else {
+        setAuthState("error");
+        setIsAuthenticated(false);
+      }
     } finally {
       setIsLoading(false);
     }
   }, [applyUser, clearSession]);
+
+
+    useEffect(() => {
+    const handleSessionExpired = () => {
+      void clearSession();
+    };
+
+    window.addEventListener("auth:session-expired", handleSessionExpired);
+
+    return () => {
+      window.removeEventListener(
+        "auth:session-expired",
+        handleSessionExpired,
+      );
+    };
+  }, [clearSession]);
 
   useEffect(() => {
     void initialize();

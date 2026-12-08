@@ -131,13 +131,21 @@ export function attachApiInterceptors(client: AxiosInstance): void {
         );
 
         return client(originalRequest);
-      } catch (refreshError) {
-        storageService.remove(ACCESS_TOKEN_KEY);
-        void authTokenStorage.setRefreshToken(null);
+           } catch (refreshError) {
+        const refreshStatus = axios.isAxiosError(refreshError)
+          ? refreshError.response?.status ?? null
+          : null;
 
-        window.dispatchEvent(
-          new CustomEvent("auth:session-expired"),
-        );
+        // Only clear tokens when the server explicitly rejects the refresh token.
+        // Network failures and server errors must not destroy a valid local session.
+        if (refreshStatus === 401) {
+          storageService.remove(ACCESS_TOKEN_KEY);
+          await authTokenStorage.setRefreshToken(null);
+
+          window.dispatchEvent(
+            new CustomEvent("auth:session-expired"),
+          );
+        }
 
         return Promise.reject(normalizeApiError(refreshError));
       }

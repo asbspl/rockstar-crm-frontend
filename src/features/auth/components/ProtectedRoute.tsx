@@ -1,3 +1,4 @@
+
 import type { ReactNode } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuthContext } from "../../../contexts/useAuthContext";
@@ -19,11 +20,12 @@ function ProtectedRoute({
     authState,
     hasAnyPermission,
     hasAllPermissions,
+    initialize,
   } = useAuthContext();
 
   const location = useLocation();
 
-  // Wait until the authentication context finishes checking the session.
+  // Wait until authentication check finishes.
   if (isLoading) {
     return (
       <div
@@ -32,6 +34,28 @@ function ProtectedRoute({
         aria-busy="true"
       >
         Checking your session...
+      </div>
+    );
+  }
+
+  // Temporary network/server error: preserve session and allow retry.
+  if (authState === "error") {
+    return (
+      <div
+        className="auth-loading"
+        role="alert"
+        aria-live="polite"
+      >
+        <p>Unable to verify your saved session.</p>
+        <p>Please check your internet connection and try again.</p>
+
+        <button
+          type="button"
+          onClick={() => void initialize()}
+          disabled={isLoading}
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -61,7 +85,7 @@ function ProtectedRoute({
     return <Navigate to="/forbidden" replace />;
   }
 
-  // Authenticated users must still have the required permission.
+  // Check required permissions.
   if (
     requiredPermissions &&
     (requiredPermissions.length === 0 ||

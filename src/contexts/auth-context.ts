@@ -17,7 +17,8 @@ export type AuthState =
   | "pending"
   | "rejected"
   | "suspended"
-  | "forbidden";
+  | "forbidden"
+  | "error";
 
 export type AuthContextValue = {
   user: AuthUser | null;
