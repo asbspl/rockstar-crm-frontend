@@ -149,24 +149,26 @@ private void notificationPermissionCallback(PluginCall call) {
     call.resolve(new JSObject().put("granted", true));
 }
 
+
     @PluginMethod
     public void start(PluginCall call) {
-Object rawSessionId = call.getData().opt("sessionId");
-Integer sessionId = null;
+        Object rawSessionId = call.getData().opt("sessionId");
+        Integer sessionId = null;
 
-if (rawSessionId instanceof Number) {
-    sessionId = ((Number) rawSessionId).intValue();
-} else if (rawSessionId instanceof String) {
-    try {
-        sessionId = Integer.parseInt((String) rawSessionId);
-    } catch (NumberFormatException ignored) {
-        sessionId = null;
-    }
-}
+        if (rawSessionId instanceof Number) {
+            sessionId = ((Number) rawSessionId).intValue();
+        } else if (rawSessionId instanceof String) {
+            try {
+                sessionId = Integer.parseInt((String) rawSessionId);
+            } catch (NumberFormatException ignored) {
+                sessionId = null;
+            }
+        }
 
-String apiBaseUrl = call.getString("apiBaseUrl");
-String accessToken = call.getString("accessToken");
-String refreshToken = call.getString("refreshToken", "");
+        String apiBaseUrl = call.getString("apiBaseUrl");
+        String accessToken = call.getString("accessToken");
+        String refreshToken = call.getString("refreshToken", "");
+
         if (sessionId == null || sessionId <= 0 ||
                 apiBaseUrl == null || apiBaseUrl.trim().isEmpty() ||
                 accessToken == null || accessToken.trim().isEmpty()) {
@@ -174,30 +176,24 @@ String refreshToken = call.getString("refreshToken", "");
             return;
         }
 
-if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-    getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-        != PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                        != PackageManager.PERMISSION_GRANTED) {
+            call.reject("Precise Location permission is required.");
+            return;
+        }
 
-    call.reject("Precise Location permission is required.");
-    return;
-}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                getContext().checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        != PackageManager.PERMISSION_GRANTED) {
+            call.reject("Background Location permission is required.");
+            return;
+        }
 
-if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-    getContext().checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        != PackageManager.PERMISSION_GRANTED) {
-
-    call.reject("Background Location permission is required.");
-    return;
-}
-
-if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-    getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-        != PackageManager.PERMISSION_GRANTED) {
-
-    call.reject("Notification permission is required.");
-    return;
-}
-            call.reject("Location permission is required. Allow location access in Android app settings and retry.");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            call.reject("Notification permission is required.");
             return;
         }
 
@@ -206,6 +202,7 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         intent.putExtra("api_base_url", apiBaseUrl);
         intent.putExtra("access_token", accessToken);
         intent.putExtra("refresh_token", refreshToken);
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 getContext().startForegroundService(intent);
@@ -213,7 +210,10 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 getContext().startService(intent);
             }
         } catch (SecurityException error) {
-            call.reject("Android denied starting the location foreground service. Check location permission and Android system settings.", error);
+            call.reject(
+                    "Android denied starting the location foreground service. Check location permission and Android system settings.",
+                    error
+            );
             return;
         }
 
@@ -221,6 +221,7 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         result.put("started", true);
         call.resolve(result);
     }
+
 
 @PluginMethod
 public void stop(PluginCall call) {
