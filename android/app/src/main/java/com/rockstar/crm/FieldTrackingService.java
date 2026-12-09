@@ -22,6 +22,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.webkit.CookieManager;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicLong;
+
 import androidx.core.app.NotificationCompat;
 
 import org.json.JSONArray;
@@ -41,17 +44,21 @@ import java.util.concurrent.Executors;
 public class FieldTrackingService extends Service implements LocationListener {
     private static final String CHANNEL_ID = "rockstar_field_tracking";
     private static final String PREFS_NAME = "field_tracking";
-    private static final long GPS_INTERVAL_MS = 5000;
-    private static final long NETWORK_INTERVAL_MS = 30000;
-    private static final float GPS_MIN_DISTANCE_METERS = 0f;
-private static final float MIN_MOVEMENT_DISTANCE_METERS = 5f;
-    private static final float NETWORK_MIN_DISTANCE_METERS = 50f;
-    private static final long MIN_POINT_INTERVAL_MS = 5000;
-    private static final long UPLOAD_INTERVAL_MS = 10000;
-    private static final long HEARTBEAT_INTERVAL_MS = 30000;
-    private static final int MAX_QUEUED_POINTS = 5000;
-    private static final int PAUSE_AT_POINTS = MAX_QUEUED_POINTS - 2;
-    private static final int UPLOAD_BATCH_SIZE = 50;
+private static final long GPS_INTERVAL_MS = 5000;
+private static final long NETWORK_INTERVAL_MS = 15000;
+
+private static final float GPS_MIN_DISTANCE_METERS = 0f;
+private static final float NETWORK_MIN_DISTANCE_METERS = 25f;
+
+private static final long MIN_POINT_INTERVAL_MS = 0;
+
+private static final long UPLOAD_INTERVAL_MS = 30000;
+private static final long HEARTBEAT_INTERVAL_MS = 30000;
+
+private static final int MAX_QUEUED_POINTS = 20000;
+private static final int PAUSE_AT_POINTS = MAX_QUEUED_POINTS - 2;
+
+private static final int UPLOAD_BATCH_SIZE = 50;
 
     public interface FlushCallback {
         void onComplete(boolean flushed);
@@ -61,6 +68,13 @@ private static final float MIN_MOVEMENT_DISTANCE_METERS = 5f;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ScheduledExecutorService queueExecutor =
         Executors.newSingleThreadScheduledExecutor();
+
+        // GPS points are persisted independently from network uploads.
+private final ExecutorService locationPersistenceExecutor =
+    Executors.newSingleThreadExecutor();
+
+private final AtomicLong pointSequence = new AtomicLong(0);
+private volatile boolean serviceDestroyed = false;
     private final Object locationLock = new Object();
     private LocationManager locationManager;
     private FieldTrackingQueueDb queueDb;
@@ -163,9 +177,55 @@ private volatile boolean manualStopInProgress;
         return START_STICKY;
     }
 
+// @Override
+// public void onLocationChanged(Location location) {
+//     if (location == null || stoppingForFlush) return;
+
+//     if (sessionId <= 0) {
+//         recordLocationDiagnostic(location, false, "NO_ACTIVE_SESSION");
+//         return;
+//     }
+
+//     if (queueAtCapacity) {
+//         recordLocationDiagnostic(location, false, "QUEUE_FULL");
+//         return;
+//     }
+
+//     double latitude = location.getLatitude();
+//     double longitude = location.getLongitude();
+
+//     if (!Double.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+//             !Double.isFinite(longitude) || longitude < -180 || longitude > 180) {
+//         recordLocationDiagnostic(location, false, "INVALID_COORDINATES");
+//         return;
+//     }
+
+//     long elapsedRealtime = SystemClock.elapsedRealtime();
+
+//     synchronized (locationLock) {
+//         if (lastAcceptedLocation != null) {
+//             long elapsed = elapsedRealtime - lastAcceptedElapsedRealtime;
+//             if (elapsed < MIN_POINT_INTERVAL_MS) {
+//                 recordLocationDiagnostic(location, false, "MIN_INTERVAL_REJECTED");
+//                 return;
+//             }
+//         }
+
+//         lastAcceptedLocation = new Location(location);
+//         lastAcceptedElapsedRealtime = elapsedRealtime;
+//         lastGpsCapturedAt = location.getTime() > 0
+//             ? location.getTime()
+//             : System.currentTimeMillis();
+//     }
+
+//     recordLocationDiagnostic(location, true, "ACCEPTED");
+//     enqueueLocation(new Location(location));
+// }
+
+
 @Override
 public void onLocationChanged(Location location) {
-    if (location == null || stoppingForFlush) return;
+    if (location == null || stoppingForFlush || serviceDestroyed) return;
 
     if (sessionId <= 0) {
         recordLocationDiagnostic(location, false, "NO_ACTIVE_SESSION");
@@ -186,25 +246,16 @@ public void onLocationChanged(Location location) {
         return;
     }
 
-    long elapsedRealtime = SystemClock.elapsedRealtime();
-
     synchronized (locationLock) {
-        if (lastAcceptedLocation != null) {
-            long elapsed = elapsedRealtime - lastAcceptedElapsedRealtime;
-            if (elapsed < MIN_POINT_INTERVAL_MS) {
-                recordLocationDiagnostic(location, false, "MIN_INTERVAL_REJECTED");
-                return;
-            }
-        }
-
         lastAcceptedLocation = new Location(location);
-        lastAcceptedElapsedRealtime = elapsedRealtime;
+        lastAcceptedElapsedRealtime = SystemClock.elapsedRealtime();
+
         lastGpsCapturedAt = location.getTime() > 0
             ? location.getTime()
             : System.currentTimeMillis();
     }
 
-    recordLocationDiagnostic(location, true, "ACCEPTED");
+    // Persist the point on a dedicated local thread.
     enqueueLocation(new Location(location));
 }
 
@@ -271,83 +322,234 @@ public void onProviderEnabled(String provider) {
     );
     updateNotification(false);
 }
-    private void enqueueLocation(Location location) {
-        long capturedAt = location.getTime() > 0 ? location.getTime() : System.currentTimeMillis();
-        String devicePointId = sessionId + "-" + capturedAt;
-        JSONObject point = new JSONObject();
-        try {
-            point.put("session_id", sessionId);
-            point.put("latitude", location.getLatitude());
-            point.put("longitude", location.getLongitude());
-            float accuracy = location.getAccuracy();
-            point.put("accuracy_meters",
-                location.hasAccuracy() && Float.isFinite(accuracy) && accuracy >= 0
-                    ? accuracy
-                    : JSONObject.NULL);
-            float speed = location.getSpeed();
-            point.put("speed_mps",
-                location.hasSpeed() && Float.isFinite(speed) && speed >= 0
-                    ? speed
-                    : JSONObject.NULL);
-            float heading = location.getBearing();
-            point.put("heading_degrees",
-                location.hasBearing() && Float.isFinite(heading) &&
-                        heading >= 0 && heading <= 360
-                    ? heading
-                    : JSONObject.NULL);
-            point.put("captured_at", new java.util.Date(capturedAt).toInstant().toString());
-            point.put("device_point_id", devicePointId);
-        } catch (Exception error) {
-            android.util.Log.e("FieldTracking", "Unable to serialize a GPS point.", error);
-            return;
-        }
+private void enqueueLocation(Location location) {
+    if (location == null || serviceDestroyed) return;
 
-        queueExecutor.execute(() -> {
+    final int pointSessionId = sessionId;
+
+    long capturedAt = location.getTime() > 0
+        ? location.getTime()
+        : System.currentTimeMillis();
+
+    long elapsedNanos = location.getElapsedRealtimeNanos();
+
+    if (elapsedNanos <= 0) {
+        elapsedNanos = System.nanoTime();
+    }
+
+    String devicePointId = pointSessionId + "-"
+        + elapsedNanos + "-"
+        + pointSequence.incrementAndGet();
+
+    JSONObject point = new JSONObject();
+
+    try {
+        point.put("session_id", pointSessionId);
+        point.put("latitude", location.getLatitude());
+        point.put("longitude", location.getLongitude());
+
+        float accuracy = location.getAccuracy();
+
+        point.put("accuracy_meters",
+            location.hasAccuracy() &&
+            Float.isFinite(accuracy) &&
+            accuracy >= 0
+                ? accuracy
+                : JSONObject.NULL);
+
+        float speed = location.getSpeed();
+
+        point.put("speed_mps",
+            location.hasSpeed() &&
+            Float.isFinite(speed) &&
+            speed >= 0
+                ? speed
+                : JSONObject.NULL);
+
+        float heading = location.getBearing();
+
+        point.put("heading_degrees",
+            location.hasBearing() &&
+            Float.isFinite(heading) &&
+            heading >= 0 &&
+            heading <= 360
+                ? heading
+                : JSONObject.NULL);
+
+        point.put(
+            "captured_at",
+            new java.util.Date(capturedAt).toInstant().toString()
+        );
+
+        point.put("device_point_id", devicePointId);
+
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "Unable to serialize a GPS point.",
+            error
+        );
+        return;
+    }
+
+    try {
+        locationPersistenceExecutor.execute(() -> {
             try {
-                if (!queueDb.enqueue(point, MAX_QUEUED_POINTS)) {
-                    pauseForFullQueue();
+               
+
+                boolean inserted = queueDb.enqueue(
+                    point,
+                    MAX_QUEUED_POINTS
+                );
+
+                int queuedCount = queueDb.getCount();
+
+                if (!inserted) {
+                    if (queuedCount >= PAUSE_AT_POINTS) {
+                        pauseForFullQueue();
+                    } else {
+                        android.util.Log.w(
+                            "FieldTracking",
+                            "GPS point was not inserted. Possible duplicate: "
+                                + devicePointId
+                        );
+                    }
                     return;
                 }
-if (queueDb.getCount() >= PAUSE_AT_POINTS) pauseForFullQueue();
-            } catch (RuntimeException error) {
-                android.util.Log.e("FieldTracking", "Unable to persist a GPS point.", error);
-                updateNotification(true);
+
+                recordLocationDiagnostic(
+                    location,
+                    true,
+                    "SAVED_TO_LOCAL_QUEUE"
+                );
+
+                android.util.Log.d(
+                    "FieldTracking",
+                    "GPS point saved locally. Queue size=" + queuedCount
+                );
+
+                if (queuedCount >= PAUSE_AT_POINTS) {
+                    pauseForFullQueue();
+                }
+
+            } catch (Exception error) {
+                android.util.Log.e(
+                    "FieldTracking",
+                    "GPS local persistence failed.",
+                    error
+                );
+
+                mainHandler.post(() -> updateNotification(true));
             }
         });
+
+    } catch (RuntimeException error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "GPS persistence executor rejected point.",
+            error
+        );
+    }
+}
+
+    // private void registerLocationUpdates() {
+    //     if (locationManager == null || locationUpdatesRegistered || queueAtCapacity) return;
+    //     boolean registered = false;
+    //     try {
+    //         if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+    //             locationManager.requestLocationUpdates(
+    //                 LocationManager.GPS_PROVIDER,
+    //                 GPS_INTERVAL_MS,
+    //                 GPS_MIN_DISTANCE_METERS,
+    //                 this
+    //             );
+    //             registered = true;
+    //         }
+    //     } catch (SecurityException | IllegalArgumentException error) {
+    //         android.util.Log.w("FieldTracking", "GPS provider is unavailable.", error);
+    //     }
+    //     try {
+    //         if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+    //             locationManager.requestLocationUpdates(
+    //                 LocationManager.NETWORK_PROVIDER,
+    //                 NETWORK_INTERVAL_MS,
+    //                 NETWORK_MIN_DISTANCE_METERS,
+    //                 this
+    //             );
+    //             registered = true;
+    //         }
+    //     } catch (SecurityException | IllegalArgumentException error) {
+    //         android.util.Log.w("FieldTracking", "Network location provider is unavailable.", error);
+    //     }
+    //     locationUpdatesRegistered = registered;
+    //     if (!registered) updateNotification(true);
+    // }
+
+private void registerLocationUpdates() {
+    if (locationManager == null || locationUpdatesRegistered || queueAtCapacity) {
+        return;
     }
 
-    private void registerLocationUpdates() {
-        if (locationManager == null || locationUpdatesRegistered || queueAtCapacity) return;
-        boolean registered = false;
-        try {
-            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                locationManager.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    GPS_INTERVAL_MS,
-                    GPS_MIN_DISTANCE_METERS,
-                    this
-                );
-                registered = true;
-            }
-        } catch (SecurityException | IllegalArgumentException error) {
-            android.util.Log.w("FieldTracking", "GPS provider is unavailable.", error);
+    boolean registered = false;
+
+    try {
+        if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            locationManager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                GPS_INTERVAL_MS,
+                GPS_MIN_DISTANCE_METERS,
+                this,
+                Looper.getMainLooper()
+            );
+
+            registered = true;
+            android.util.Log.i(
+                "FieldTracking",
+                "GPS location updates registered."
+            );
         }
-        try {
-            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER,
-                    NETWORK_INTERVAL_MS,
-                    NETWORK_MIN_DISTANCE_METERS,
-                    this
-                );
-                registered = true;
-            }
-        } catch (SecurityException | IllegalArgumentException error) {
-            android.util.Log.w("FieldTracking", "Network location provider is unavailable.", error);
-        }
-        locationUpdatesRegistered = registered;
-        if (!registered) updateNotification(true);
+    } catch (SecurityException | IllegalArgumentException error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "GPS registration failed.",
+            error
+        );
     }
+
+    try {
+        if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            locationManager.requestLocationUpdates(
+                LocationManager.NETWORK_PROVIDER,
+                NETWORK_INTERVAL_MS,
+                NETWORK_MIN_DISTANCE_METERS,
+                this,
+                Looper.getMainLooper()
+            );
+
+            registered = true;
+            android.util.Log.i(
+                "FieldTracking",
+                "Network location updates registered."
+            );
+        }
+    } catch (SecurityException | IllegalArgumentException error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "Network location registration failed.",
+            error
+        );
+    }
+
+    locationUpdatesRegistered = registered;
+
+    if (!registered) {
+        updateNotification(true);
+        android.util.Log.e(
+            "FieldTracking",
+            "No location provider could be registered."
+        );
+    }
+}
 
     private void pauseLocationUpdates() {
         if (locationManager != null && locationUpdatesRegistered) {
@@ -791,6 +993,8 @@ manualStopInProgress = false;
 
         pauseLocationUpdates();
 
+try {
+    locationPersistenceExecutor.execute(() -> {
         queueExecutor.execute(() -> {
             enqueueTrackingEvent(
                 "MANUALLY_STOPPED",
@@ -800,6 +1004,17 @@ manualStopInProgress = false;
 
             flushQueueFully(callback);
         });
+    });
+} catch (RuntimeException error) {
+    android.util.Log.e(
+        "FieldTracking",
+        "Unable to wait for pending GPS persistence before stop.",
+        error
+    );
+
+    resumeLocationUpdates();
+    callback.onComplete(false);
+}
     });
 }
 private void flushQueueFully(FlushCallback callback) {
@@ -933,9 +1148,18 @@ manualStopInProgress = false;
 }
         pauseLocationUpdates();
         if (locationManager != null) locationManager.removeUpdates(this);
-        if (runningService == this) runningService = null;
-        queueExecutor.shutdown();
-        super.onDestroy();
+serviceDestroyed = true;
+
+if (runningService == this) {
+    runningService = null;
+}
+
+// Pending GPS persistence tasks are allowed to finish.
+locationPersistenceExecutor.shutdown();
+
+queueExecutor.shutdown();
+
+super.onDestroy();
     }
 
     @Override

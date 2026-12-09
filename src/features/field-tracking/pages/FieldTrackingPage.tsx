@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+﻿import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Camera, CameraDirection } from "@capacitor/camera";
-import { Geolocation } from "@capacitor/geolocation";
 import { Check, Search } from "lucide-react";
 import { getAccessToken, getRefreshToken } from "../../auth/api/auth.api";
 import { env } from "../../../config/env";
@@ -70,6 +69,7 @@ function getErrorMessage(reason: unknown, fallback: string) {
 
 
 const FieldTrackingNative = registerPlugin<{
+  requestPermissions(): Promise<{ granted: boolean }>;
   start(options: { sessionId: number; apiBaseUrl: string; accessToken: string; refreshToken: string }): Promise<{ started: boolean }>;
   stop(): Promise<{ stopped: boolean }>;
   flushBeforeStop(): Promise<{ flushed: boolean }>;
@@ -1067,60 +1067,85 @@ const schedule = (delay = hasActiveTracking ? 10000 : 60000) => {
     };
   }, [session?.id, session?.status]);
 
-  const handleStart = async () => {
-    setError("");
-    setNotice("");
-    if (!navigator.geolocation) {
-      setError("GPS is not supported by this device.");
-      return;
-    }
-    setBusy(true);
-    setUploadProgress(0);
-    try {
-      if (Capacitor.isNativePlatform()) {
-        const locationPermission = await Geolocation.requestPermissions();
-        if (locationPermission.location !== "granted") {
-          throw new Error("Location permission is required. Allow precise location, then retry.");
-        }
+const handleStart = async () => {
+  setError("");
+  setNotice("");
+
+  if (!navigator.geolocation) {
+    setError("GPS is not supported by this device.");
+    return;
+  }
+
+  setBusy(true);
+  setUploadProgress(0);
+
+  try {
+    if (Capacitor.isNativePlatform()) {
+      // First obtain all required Android permissions.
+      const permissionResult =
+        await FieldTrackingNative.requestPermissions();
+
+      if (!permissionResult?.granted) {
+        throw new Error("All required permissions are needed to start tracking.");
       }
-      await new Promise<void>((resolve, reject) => navigator.geolocation.getCurrentPosition(
+    }
+
+    // Verify that GPS is actually working.
+    await new Promise<void>((resolve, reject) =>
+      navigator.geolocation.getCurrentPosition(
         () => resolve(),
-        (reason) => reject(new Error(reason.message || "GPS permission is required.")),
-        { enableHighAccuracy: true, timeout: 15000 }
-      ));
-      const nextSession = await startTracking();
-      if (Capacitor.isNativePlatform()) {
-        const accessToken = getAccessToken();
-        if (!accessToken) {
-          await stopTracking(nextSession.id);
-          throw new Error("The Android tracking service cannot start without an access token. Sign in again.");
+        (reason) =>
+          reject(new Error(reason.message || "GPS permission is required.")),
+        {
+          enableHighAccuracy: true,
+          timeout: 15000,
         }
-        try {
-          await FieldTrackingNative.start({
-            sessionId: nextSession.id,
-            apiBaseUrl: env.apiBaseUrl,
-            accessToken,
-            refreshToken: getRefreshToken() || "",
-          });
-        } catch (nativeError) {
-          try {
-            const stopped = await stopTracking(nextSession.id);
-            setSession(stopped);
-          } catch {
-            setSession(nextSession);
-            throw new Error("Android tracking failed to start, and the server session could not be stopped. Stop tracking manually.");
-          }
-          throw nativeError;
-        }
+      )
+    );
+
+    // Create backend session only after permissions are granted.
+    const nextSession = await startTracking();
+
+    if (Capacitor.isNativePlatform()) {
+      const accessToken = getAccessToken();
+
+      if (!accessToken) {
+        await stopTracking(nextSession.id);
+        throw new Error(
+          "The Android tracking service cannot start without an access token. Sign in again."
+        );
       }
-      setSession(nextSession);
-      setNotice("Tracking started.");
-    } catch (reason: any) {
-      setError(reason?.message || "Unable to start tracking.");
-    } finally {
-      setBusy(false);
+
+      try {
+        await FieldTrackingNative.start({
+          sessionId: nextSession.id,
+          apiBaseUrl: env.apiBaseUrl,
+          accessToken,
+          refreshToken: getRefreshToken() || "",
+        });
+      } catch (nativeError) {
+        try {
+          const stopped = await stopTracking(nextSession.id);
+          setSession(stopped);
+        } catch {
+          setSession(nextSession);
+          throw new Error(
+            "Android tracking failed to start, and the server session could not be stopped. Stop tracking manually."
+          );
+        }
+
+        throw nativeError;
+      }
     }
-  };
+
+    setSession(nextSession);
+    setNotice("Tracking started.");
+  } catch (reason: any) {
+    setError(reason?.message || "Unable to start tracking.");
+  } finally {
+    setBusy(false);
+  }
+};
 
   const handleStop = async () => {
     if (!session) return;

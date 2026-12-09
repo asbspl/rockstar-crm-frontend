@@ -7,6 +7,8 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -16,8 +18,137 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONObject;
 
-@CapacitorPlugin(name = "FieldTracking")
+@CapacitorPlugin(
+    name = "FieldTracking",
+    permissions = {
+        @Permission(
+            alias = "location",
+            strings = {
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            }
+        ),
+        @Permission(
+            alias = "backgroundLocation",
+            strings = {
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            }
+        ),
+        @Permission(
+            alias = "notifications",
+            strings = {
+                Manifest.permission.POST_NOTIFICATIONS
+            }
+        )
+    }
+)
 public class FieldTrackingPlugin extends Plugin {
+
+@PluginMethod
+public void requestPermissions(PluginCall call) {
+    continuePermissionFlow(call);
+}
+
+private void continuePermissionFlow(PluginCall call) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+        getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) {
+
+        requestPermissionForAlias(
+            "location",
+            call,
+            "locationPermissionCallback"
+        );
+        return;
+    }
+
+    continueBackgroundPermission(call);
+}
+
+@PermissionCallback
+private void locationPermissionCallback(PluginCall call) {
+    if (getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+        != PackageManager.PERMISSION_GRANTED) {
+
+        call.reject("Precise Location permission is required. Allow precise location and retry.");
+        return;
+    }
+
+    continueBackgroundPermission(call);
+}
+
+private void continueBackgroundPermission(PluginCall call) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        getContext().checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) {
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent intent = new Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getContext().getPackageName())
+            );
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+
+            call.reject(
+                "Enable Background Location: App Settings > Permissions > Location > Allow all the time. Then tap Start Tracking again."
+            );
+            return;
+        }
+
+        requestPermissionForAlias(
+            "backgroundLocation",
+            call,
+            "backgroundLocationPermissionCallback"
+        );
+        return;
+    }
+
+    continueNotificationPermission(call);
+}
+
+@PermissionCallback
+private void backgroundLocationPermissionCallback(PluginCall call) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        getContext().checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) {
+
+        call.reject("Background Location permission is required. Allow it and retry.");
+        return;
+    }
+
+    continueNotificationPermission(call);
+}
+
+private void continueNotificationPermission(PluginCall call) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) {
+
+        requestPermissionForAlias(
+            "notifications",
+            call,
+            "notificationPermissionCallback"
+        );
+        return;
+    }
+
+    call.resolve(new JSObject().put("granted", true));
+}
+
+@PermissionCallback
+private void notificationPermissionCallback(PluginCall call) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) {
+
+        call.reject("Notification permission is required. Allow notifications and retry.");
+        return;
+    }
+
+    call.resolve(new JSObject().put("granted", true));
+}
+
     @PluginMethod
     public void start(PluginCall call) {
 Object rawSessionId = call.getData().opt("sessionId");
@@ -43,10 +174,29 @@ String refreshToken = call.getString("refreshToken", "");
             return;
         }
 
-        if (getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                    != PackageManager.PERMISSION_GRANTED &&
-                getContext().checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    != PackageManager.PERMISSION_GRANTED) {
+if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+    getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+        != PackageManager.PERMISSION_GRANTED) {
+
+    call.reject("Precise Location permission is required.");
+    return;
+}
+
+if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+    getContext().checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        != PackageManager.PERMISSION_GRANTED) {
+
+    call.reject("Background Location permission is required.");
+    return;
+}
+
+if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+    getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+        != PackageManager.PERMISSION_GRANTED) {
+
+    call.reject("Notification permission is required.");
+    return;
+}
             call.reject("Location permission is required. Allow location access in Android app settings and retry.");
             return;
         }
