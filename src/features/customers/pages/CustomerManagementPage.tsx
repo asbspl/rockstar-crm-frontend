@@ -57,8 +57,7 @@ type RelatedLocation = {
 type CustomerDocumentKey =
     | "visiting_card_front"
     | "visiting_card_back"
-    | "shop_front"
-    | "shop_back";
+    | "form_photo";
 
 type CustomerDocumentPathKey = CustomerDocumentKey;
 
@@ -103,10 +102,9 @@ const emptyForm: CustomerInput = {
     location_map_url: "",
     vehicle_tracking_reference: "",
 
-    visiting_card_front: null,
-    visiting_card_back: null,
-    shop_front: null,
-    shop_back: null,
+visiting_card_front: null,
+visiting_card_back: null,
+form_photo: null,
 };
 
 function getErrorMessage(
@@ -406,87 +404,131 @@ export default function CustomerManagementPage() {
         void loadCustomers();
     }, [loadCustomers]);
 
-    useEffect(() => {
-        let cancelled = false;
 
-        async function loadRelatedData() {
-            setEmployeesLoading(true);
+useEffect(() => {
+    let cancelled = false;
 
-            try {
-                const [
-                    employeeResponse,
-                    clientResponse,
-                    locationResponse,
-                ] = await Promise.allSettled([
-                    apiClient.get("/api/employees", {
-                        params: {
-                            status: "all",
-                            page: 1,
-                            limit: 5000,
-                        },
-                    }),
 
-                    apiClient.get("/api/clients", {
-                        params: {
-                            page: 1,
-                            limit: 5000,
-                        },
-                    }),
+async function loadAllClients(): Promise<RelatedClient[]> {
+    const pageSize = 100;
 
-                    apiClient.get("/api/locations", {
-                        params: {
-                            page: 1,
-                            limit: 5000,
-                        },
-                    }),
-                ]);
+    const firstResponse = await apiClient.get("/api/clients", {
+        params: {
+            page: 1,
+            limit: pageSize,
+        },
+    });
 
-                if (cancelled) return;
+    const firstPageClients = extractList<RelatedClient>(
+        firstResponse.data,
+        "clients"
+    );
 
-                if (employeeResponse.status === "fulfilled") {
-                    setEmployees(
-                        extractList<Employee>(
-                            employeeResponse.value.data,
-                            "employees"
-                        )
-                    );
-                }
+    const totalPages = Math.max(
+        1,
+        Number(firstResponse.data?.pagination?.totalPages) || 1
+    );
 
-                if (clientResponse.status === "fulfilled") {
-                    setRelatedClients(
-                        extractList<RelatedClient>(
-                            clientResponse.value.data,
-                            "clients"
-                        )
-                    );
-                }
+    const remainingPages = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, index) =>
+            apiClient.get("/api/clients", {
+                params: {
+                    page: index + 2,
+                    limit: pageSize,
+                },
+            })
+        )
+    );
 
-                if (locationResponse.status === "fulfilled") {
-                    setRelatedLocations(
-                        extractList<RelatedLocation>(
-                            locationResponse.value.data,
-                            "locations"
-                        )
-                    );
-                }
-            } catch (err) {
-                console.error(
-                    "Failed to load customer dropdown data:",
-                    err
+    const allClients = [
+        ...firstPageClients,
+        ...remainingPages.flatMap((response) =>
+            extractList<RelatedClient>(response.data, "clients")
+        ),
+    ];
+
+    return Array.from(
+        new Map(
+            allClients.map((client) => [Number(client.id), client])
+        ).values()
+    );
+}
+
+
+    async function loadRelatedData() {
+        setEmployeesLoading(true);
+
+        try {
+            const [
+                employeeResponse,
+                clientResponse,
+                locationResponse,
+            ] = await Promise.allSettled([
+                apiClient.get("/api/employees", {
+                    params: {
+                        status: "all",
+                        page: 1,
+                        limit: 5000,
+                    },
+                }),
+
+                loadAllClients(),
+
+                apiClient.get("/api/locations", {
+                    params: {
+                        page: 1,
+                        limit: 5000,
+                    },
+                }),
+            ]);
+
+            if (cancelled) return;
+
+            if (employeeResponse.status === "fulfilled") {
+                setEmployees(
+                    extractList<Employee>(
+                        employeeResponse.value.data,
+                        "employees"
+                    )
                 );
-            } finally {
-                if (!cancelled) {
-                    setEmployeesLoading(false);
-                }
+            }
+
+            if (clientResponse.status === "fulfilled") {
+                setRelatedClients(clientResponse.value);
+            } else {
+                console.error(
+                    "Failed to load all clients:",
+                    clientResponse.reason
+                );
+            }
+
+            if (locationResponse.status === "fulfilled") {
+                setRelatedLocations(
+                    extractList<RelatedLocation>(
+                        locationResponse.value.data,
+                        "locations"
+                    )
+                );
+            }
+        } catch (err) {
+            console.error(
+                "Failed to load customer dropdown data:",
+                err
+            );
+        } finally {
+            if (!cancelled) {
+                setEmployeesLoading(false);
             }
         }
+    }
 
-        void loadRelatedData();
+    void loadRelatedData();
 
-        return () => {
-            cancelled = true;
-        };
-    }, []);
+    return () => {
+        cancelled = true;
+    };
+}, []);
+
 
     const filteredEmployees = useMemo(() => {
         const query = employeeSearch.trim().toLowerCase();
@@ -615,10 +657,9 @@ export default function CustomerManagementPage() {
 
                 // File inputs accept new File objects only.
                 // Saved paths remain in `existing`.
-                visiting_card_front: null,
-                visiting_card_back: null,
-                shop_front: null,
-                shop_back: null,
+visiting_card_front: null,
+visiting_card_back: null,
+form_photo: null,
             });
 
             const assignedEmployee = findEmployeeById(
@@ -955,22 +996,22 @@ export default function CustomerManagementPage() {
             return;
         }
 
-        const requiredDocuments: {
-            key: CustomerDocumentKey;
-            pathKey: CustomerDocumentPathKey;
-            label: string;
-        }[] = [
-                {
-                    key: "visiting_card_front",
-                    pathKey: "visiting_card_front",
-                    label: "Visiting Card Front",
-                },
-                {
-                    key: "shop_front",
-                    pathKey: "shop_front",
-                    label: "Form Photo",
-                },
-            ];
+const requiredDocuments: {
+    key: CustomerDocumentKey;
+    pathKey: CustomerDocumentPathKey;
+    label: string;
+}[] = [
+    {
+        key: "visiting_card_front",
+        pathKey: "visiting_card_front",
+        label: "Visiting Card Front",
+    },
+    {
+        key: "form_photo",
+        pathKey: "form_photo",
+        label: "Form Photo",
+    },
+];
 
         for (const document of requiredDocuments) {
             const newFile = form[document.key] as File | null;
@@ -1953,23 +1994,23 @@ export default function CustomerManagementPage() {
 
                         <div className="customer-form-grid">
                             {(
-                                [
-                                    {
-                                        key: "visiting_card_front",
-                                        label: "Visiting Card Front",
-                                    },
-                                    {
-                                        key: "visiting_card_back",
-                                        label: "Visiting Card Back",
-                                    },
-                                    {
-                                        key: "shop_front",
-                                        label: "Form Photo",
-                                    },
-                                ] as {
-                                    key: CustomerDocumentKey;
-                                    label: string;
-                                }[]
+   [
+    {
+        key: "visiting_card_front",
+        label: "Visiting Card Front",
+    },
+    {
+        key: "visiting_card_back",
+        label: "Visiting Card Back",
+    },
+    {
+        key: "form_photo",
+        label: "Form Photo",
+    },
+] as {
+    key: CustomerDocumentKey;
+    label: string;
+}[]
                             ).map(({ key, label }) => {
                                 const existingPath = existing?.[key] as
                                     | string
@@ -1986,7 +2027,7 @@ export default function CustomerManagementPage() {
                                     >
                                         <span>
                                             {label}
-                                            {(key === "visiting_card_front" || key === "shop_front") && " *"}
+                                            {(key === "visiting_card_front" || key === "form_photo") && " *"}
                                         </span>
 
                                         {fileUrl && (
@@ -2009,7 +2050,7 @@ export default function CustomerManagementPage() {
                                             type="file"
                                             accept="image/*,.pdf"
                                             required={
-                                                (key === "visiting_card_front" || key === "shop_front") &&
+                                                (key === "visiting_card_front" || key === "form_photo") &&
                                                 (mode === "create" || !existingPath)
                                             }
                                             onChange={(event) =>

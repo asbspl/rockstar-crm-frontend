@@ -38,10 +38,9 @@ export interface Customer {
     location_map_url?: string;
     vehicle_tracking_reference?: string;
 
-    visiting_card_front: string | null;
-    visiting_card_back: string | null;
-    shop_front: string | null;
-    shop_back: string | null;
+visiting_card_front: string | null;
+visiting_card_back: string | null;
+form_photo: string | null;
 
     created_at?: string;
     updated_at?: string;
@@ -73,10 +72,9 @@ export interface CustomerInput {
     location_map_url: string;
     vehicle_tracking_reference: string;
 
-    visiting_card_front: File | null;
-    visiting_card_back: File | null;
-    shop_front: File | null;
-    shop_back: File | null;
+visiting_card_front: File | null;
+visiting_card_back: File | null;
+form_photo: File | null;
 }
 
 export type CustomerPayload = CustomerInput;
@@ -98,12 +96,11 @@ function buildCustomerFormData(
 ): FormData {
     const formData = new FormData();
 
-    const documentFields = [
-        "visiting_card_front",
-        "visiting_card_back",
-        "shop_front",
-        "shop_back",
-    ] as const;
+const documentFields = [
+    "visiting_card_front",
+    "visiting_card_back",
+    "form_photo",
+] as const;
 
     Object.entries(payload).forEach(([key, value]) => {
         if (value === undefined) return;
