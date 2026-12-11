@@ -40,6 +40,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
+import android.os.HandlerThread;
 
 public class FieldTrackingService extends Service implements LocationListener {
     private static final String CHANNEL_ID = "rockstar_field_tracking";
@@ -48,7 +49,7 @@ private static final long GPS_INTERVAL_MS = 5000;
 private static final long NETWORK_INTERVAL_MS = 15000;
 
 private static final float GPS_MIN_DISTANCE_METERS = 0f;
-private static final float NETWORK_MIN_DISTANCE_METERS = 25f;
+private static final float NETWORK_MIN_DISTANCE_METERS = 0f;
 
 private static final long MIN_POINT_INTERVAL_MS = 0;
 
@@ -59,6 +60,8 @@ private static final int MAX_QUEUED_POINTS = 20000;
 private static final int PAUSE_AT_POINTS = MAX_QUEUED_POINTS - 2;
 
 private static final int UPLOAD_BATCH_SIZE = 50;
+
+private HandlerThread locationThread;
 
     public interface FlushCallback {
         void onComplete(boolean flushed);
@@ -101,6 +104,8 @@ private volatile boolean manualStopInProgress;
         runningService = this;
         createNotificationChannel();
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        locationThread = new HandlerThread("FieldTrackingLocationThread");
+locationThread.start();
         queueDb = new FieldTrackingQueueDb(this);
     }
 
@@ -256,7 +261,22 @@ public void onLocationChanged(Location location) {
     }
 
     // Persist the point on a dedicated local thread.
-    enqueueLocation(new Location(location));
+   android.util.Log.i(
+        "FieldTracking",
+        "GPS CALLBACK RECEIVED: provider="
+                + location.getProvider()
+                + ", accuracy="
+                + location.getAccuracy()
+                + ", lat="
+                + location.getLatitude()
+                + ", lon="
+                + location.getLongitude()
+);
+
+recordLocationDiagnostic(location, true, "CALLBACK_RECEIVED");
+
+// Persist the point on a dedicated local thread.
+enqueueLocation(new Location(location));
 }
 
 private synchronized void recordLocationDiagnostic(
@@ -490,63 +510,91 @@ private void registerLocationUpdates() {
         return;
     }
 
-    boolean registered = false;
+    Looper locationLooper = locationThread != null
+            ? locationThread.getLooper()
+            : Looper.getMainLooper();
+
+    boolean gpsRegistered = false;
+    boolean networkRegistered = false;
 
     try {
         if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
             locationManager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER,
-                GPS_INTERVAL_MS,
-                GPS_MIN_DISTANCE_METERS,
-                this,
-                Looper.getMainLooper()
+                    LocationManager.GPS_PROVIDER,
+                    GPS_INTERVAL_MS,
+                    GPS_MIN_DISTANCE_METERS,
+                    this,
+                    locationLooper
             );
 
-            registered = true;
+            gpsRegistered = true;
+
             android.util.Log.i(
-                "FieldTracking",
-                "GPS location updates registered."
+                    "FieldTracking",
+                    "GPS provider registered successfully."
+            );
+        } else {
+            android.util.Log.w(
+                    "FieldTracking",
+                    "GPS provider is disabled."
             );
         }
+
     } catch (SecurityException | IllegalArgumentException error) {
         android.util.Log.e(
-            "FieldTracking",
-            "GPS registration failed.",
-            error
+                "FieldTracking",
+                "GPS registration failed.",
+                error
         );
     }
 
     try {
         if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
             locationManager.requestLocationUpdates(
-                LocationManager.NETWORK_PROVIDER,
-                NETWORK_INTERVAL_MS,
-                NETWORK_MIN_DISTANCE_METERS,
-                this,
-                Looper.getMainLooper()
+                    LocationManager.NETWORK_PROVIDER,
+                    NETWORK_INTERVAL_MS,
+                    NETWORK_MIN_DISTANCE_METERS,
+                    this,
+                    locationLooper
             );
 
-            registered = true;
+            networkRegistered = true;
+
             android.util.Log.i(
-                "FieldTracking",
-                "Network location updates registered."
+                    "FieldTracking",
+                    "Network provider registered successfully."
+            );
+        } else {
+            android.util.Log.w(
+                    "FieldTracking",
+                    "Network provider is disabled."
             );
         }
+
     } catch (SecurityException | IllegalArgumentException error) {
         android.util.Log.e(
-            "FieldTracking",
-            "Network location registration failed.",
-            error
+                "FieldTracking",
+                "Network registration failed.",
+                error
         );
     }
 
-    locationUpdatesRegistered = registered;
+    locationUpdatesRegistered = gpsRegistered || networkRegistered;
 
-    if (!registered) {
-        updateNotification(true);
-        android.util.Log.e(
+    android.util.Log.i(
             "FieldTracking",
-            "No location provider could be registered."
+            "Location registration status: GPS="
+                    + gpsRegistered
+                    + ", NETWORK="
+                    + networkRegistered
+    );
+
+    if (!locationUpdatesRegistered) {
+        updateNotification(true);
+
+        android.util.Log.e(
+                "FieldTracking",
+                "No location provider could be registered."
         );
     }
 }
@@ -1158,6 +1206,11 @@ if (runningService == this) {
 locationPersistenceExecutor.shutdown();
 
 queueExecutor.shutdown();
+
+if (locationThread != null) {
+    locationThread.quitSafely();
+    locationThread = null;
+}
 
 super.onDestroy();
     }

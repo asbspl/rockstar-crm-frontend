@@ -17,6 +17,20 @@ public class FieldTrackingBootReceiver extends BroadcastReceiver {
         String refreshToken = prefs.getString("refresh_token", null);
         if (sessionId <= 0 || apiBaseUrl == null || accessToken == null) return;
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+        context.checkSelfPermission(
+            android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+    return;
+}
+
+if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        context.checkSelfPermission(
+            android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
+        ) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+    return;
+}
+
         Intent serviceIntent = new Intent(context, FieldTrackingService.class);
         serviceIntent.putExtra("session_id", sessionId);
         serviceIntent.putExtra("api_base_url", apiBaseUrl);

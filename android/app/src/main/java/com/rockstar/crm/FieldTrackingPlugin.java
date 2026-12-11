@@ -122,8 +122,9 @@ private void backgroundLocationPermissionCallback(PluginCall call) {
 
 private void continueNotificationPermission(PluginCall call) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED) {
+        getContext().checkSelfPermission(
+            Manifest.permission.POST_NOTIFICATIONS
+        ) != PackageManager.PERMISSION_GRANTED) {
 
         requestPermissionForAlias(
             "notifications",

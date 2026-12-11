@@ -1,7 +1,12 @@
-﻿import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
-import "leaflet/dist/leaflet.css";
-import L from "leaflet";
+﻿import React, { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  GoogleMap,
+  MarkerF,
+  PolylineF,
+  InfoWindowF,
+  useJsApiLoader,
+  useGoogleMap,
+} from "@react-google-maps/api";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Camera, CameraDirection } from "@capacitor/camera";
 import { Check, Search } from "lucide-react";
@@ -97,12 +102,20 @@ const FieldTrackingNative = registerPlugin<{
 }>("FieldTracking");
 
 
+
 function FocusLead({ lead }: { lead: FieldLead | null }) {
-  const map = useMap();
+  const map = useGoogleMap();
+
   useEffect(() => {
-    if (!lead) return;
-    map.flyTo([Number(lead.latitude), Number(lead.longitude)], 17, { duration: 0.6 });
+    if (!map || !lead) return;
+
+    map.panTo({
+      lat: Number(lead.latitude),
+      lng: Number(lead.longitude),
+    });
+    map.setZoom(17);
   }, [lead, map]);
+
   return null;
 }
 
@@ -115,91 +128,129 @@ function SmoothBikeMarker({
   selected: boolean;
   onSelect: (employee: LiveEmployee) => void;
 }) {
-  const map = useMap();
-  const target: [number, number] = [
-    Number(employee.latitude),
-    Number(employee.longitude),
-  ];
-  const [position, setPosition] = useState<[number, number]>(target);
+  const map = useGoogleMap();
+
+  const target = {
+    lat: Number(employee.latitude),
+    lng: Number(employee.longitude),
+  };
+
+  const [position, setPosition] = useState(target);
   const animationFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (animationFrameRef.current !== null) {
       window.cancelAnimationFrame(animationFrameRef.current);
     }
+
+    const from = position;
     const started = performance.now();
-    let from: [number, number] = position;
+
     const animate = (now: number) => {
       const progress = Math.min(1, (now - started) / 700);
       const eased = 1 - (1 - progress) * (1 - progress);
-      setPosition([
-        from[0] + (target[0] - from[0]) * eased,
-        from[1] + (target[1] - from[1]) * eased,
-      ]);
+
+      setPosition({
+        lat: from.lat + (target.lat - from.lat) * eased,
+        lng: from.lng + (target.lng - from.lng) * eased,
+      });
+
       if (progress < 1) {
-        animationFrameRef.current = window.requestAnimationFrame(animate);
+        animationFrameRef.current =
+          window.requestAnimationFrame(animate);
       } else {
         animationFrameRef.current = null;
       }
     };
-    animationFrameRef.current = window.requestAnimationFrame(animate);
+
+    animationFrameRef.current =
+      window.requestAnimationFrame(animate);
+
     return () => {
       if (animationFrameRef.current !== null) {
         window.cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = null;
       }
     };
-    // position is intentionally represented by the state at animation start.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target[0], target[1]]);
+  }, [target.lat, target.lng]);
 
   const heading = Number.isFinite(Number(employee.heading_degrees))
     ? Math.max(0, Math.min(360, Number(employee.heading_degrees)))
     : 0;
+
   const color = getEmployeeColor(employee.employee_id);
-  const bikeIcon = L.divIcon({
-    className: "ft-bike-marker",
-    html: `<div class="ft-bike-marker-shell${selected ? " is-selected" : ""}" style="--bike-color:${color}; transform:rotate(${heading}deg)">
-      <svg viewBox="0 0 64 64" role="img" aria-label="Motorcycle">
+
+  const bikeSvg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 64 64">
+      <g transform="rotate(${heading} 32 32)">
         <circle cx="32" cy="32" r="29" fill="#ffffff" stroke="${color}" stroke-width="4"/>
         <circle cx="16" cy="44" r="8" fill="${color}" stroke="#ffffff" stroke-width="3"/>
         <circle cx="48" cy="44" r="8" fill="${color}" stroke="#ffffff" stroke-width="3"/>
-        <path d="M16 44h13l7-10 12 10M29 34l-5-12h10l9 12M24 22h-7" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M32 24l7 10" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/>
-      </svg>
-    </div>`,
-    iconSize: [52, 52],
-    iconAnchor: [26, 26],
-  });
+        <path d="M16 44h13l7-10 12 10M29 34l-5-12h10l9 12M24 22h-7"
+          fill="none" stroke="${color}" stroke-width="5"
+          stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M32 24l7 10" stroke="#0f172a"
+          stroke-width="3" stroke-linecap="round"/>
+      </g>
+    </svg>
+  `;
 
-  const speedMps = employee.speed_mps == null ? null : Number(employee.speed_mps);
-  const speedText = speedMps != null && Number.isFinite(speedMps)
-    ? `${(speedMps * 3.6).toFixed(1)} km/h`
-    : "Unavailable";
+  const speedMps =
+    employee.speed_mps == null ? null : Number(employee.speed_mps);
+
+  const speedText =
+    speedMps != null && Number.isFinite(speedMps)
+      ? `${(speedMps * 3.6).toFixed(1)} km/h`
+      : "Unavailable";
 
   return (
-    <Marker
-      position={position}
-      icon={bikeIcon}
-      zIndexOffset={1000}
-      eventHandlers={{
-        click: (event) => {
-          event.originalEvent?.stopPropagation();
+    <>
+      <MarkerF
+        position={position}
+        zIndex={1000}
+        icon={{
+          url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(bikeSvg)}`,
+          scaledSize: new google.maps.Size(52, 52),
+          anchor: new google.maps.Point(26, 26),
+        }}
+        onClick={() => {
           onSelect(employee);
-          map.flyTo(target, 18, { duration: 0.75 });
-        },
-      }}
-    >
-      <Popup>
-        <strong>{employee.employee_name}</strong>
-        {employee.employee_code ? ` (${employee.employee_code})` : ""}<br />
-        Status: {employee.status || "unknown"}<br />
-        Heading: {heading.toFixed(0)}deg<br />
-        Speed: {speedText}<br />
-        Accuracy: {employee.accuracy_meters == null ? "-" : `${Math.round(employee.accuracy_meters)} m`}<br />
-        Captured: {employee.captured_at ? new Date(employee.captured_at).toLocaleString() : "-"}
-      </Popup>
-    </Marker>
+          map?.panTo(target);
+          map?.setZoom(18);
+        }}
+      />
+
+      {selected && (
+        <InfoWindowF
+          position={position}
+          onCloseClick={() => onSelect(employee)}
+        >
+          <div>
+            <strong>{employee.employee_name}</strong>
+            {employee.employee_code
+              ? ` (${employee.employee_code})`
+              : ""}
+            <br />
+            Status: {employee.status || "unknown"}
+            <br />
+            Heading: {heading.toFixed(0)}deg
+            <br />
+            Speed: {speedText}
+            <br />
+            Accuracy:{" "}
+            {employee.accuracy_meters == null
+              ? "-"
+              : `${Math.round(employee.accuracy_meters)} m`}
+            <br />
+            Captured:{" "}
+            {employee.captured_at
+              ? new Date(employee.captured_at).toLocaleString()
+              : "-"}
+          </div>
+        </InfoWindowF>
+      )}
+    </>
   );
 }
 
@@ -210,24 +261,160 @@ function FollowSelectedBike({
   employee: LiveEmployee | null;
   enabled: boolean;
 }) {
-  const map = useMap();
+  const map = useGoogleMap();
+
   useEffect(() => {
-    if (!enabled ||
-        employee?.latitude == null ||
-        employee?.longitude == null) return;
-    map.panTo(
-      [Number(employee.latitude), Number(employee.longitude)],
-      { animate: true, duration: 0.7 }
-    );
+    if (
+      !map ||
+      !enabled ||
+      employee?.latitude == null ||
+      employee?.longitude == null
+    ) {
+      return;
+    }
+
+    map.panTo({
+      lat: Number(employee.latitude),
+      lng: Number(employee.longitude),
+    });
   }, [
+    map,
     enabled,
     employee?.employee_id,
     employee?.latitude,
     employee?.longitude,
-    map,
   ]);
+
   return null;
 }
+
+
+
+type AutoFocusEmployeesProps = {
+  employees: LiveEmployee[];
+  isAdmin: boolean;
+  resetKey: string;
+  selectedEmployeeIds: number[];
+};
+
+function AutoFocusEmployees({
+  employees,
+  isAdmin,
+  resetKey,
+  selectedEmployeeIds,
+}: AutoFocusEmployeesProps) {
+  const map = useGoogleMap();
+  const hasInitialAdminFitRef = useRef(false);
+  const previousResetKeyRef = useRef(resetKey);
+
+  useEffect(() => {
+    if (!map) return;
+
+    if (previousResetKeyRef.current !== resetKey) {
+      previousResetKeyRef.current = resetKey;
+      hasInitialAdminFitRef.current = false;
+    }
+
+    const validEmployees = employees.filter((employee) => {
+      const lat = Number(employee.latitude);
+      const lng = Number(employee.longitude);
+
+      return (
+        Number.isFinite(lat) &&
+        lat >= -90 &&
+        lat <= 90 &&
+        Number.isFinite(lng) &&
+        lng >= -180 &&
+        lng <= 180 &&
+        !(lat === 0 && lng === 0)
+      );
+    });
+
+    if (validEmployees.length === 0) return;
+
+    // EMPLOYEE LOGIN: swatachya latest GPS location var focus.
+    if (!isAdmin) {
+      const latestEmployee = validEmployees.reduce((latest, employee) =>
+        new Date(employee.captured_at || 0).getTime() >
+        new Date(latest.captured_at || 0).getTime()
+          ? employee
+          : latest
+      );
+
+      map.panTo({
+        lat: Number(latestEmployee.latitude),
+        lng: Number(latestEmployee.longitude),
+      });
+
+      map.setZoom(17);
+      return;
+    }
+
+    // ADMIN: employee select kela tar tyachya location var zoom.
+if (selectedEmployeeIds.length > 0) {
+  const selectedEmployees = validEmployees.filter((employee) =>
+    selectedEmployeeIds.includes(employee.employee_id)
+  );
+
+  if (selectedEmployees.length > 0) {
+    if (selectedEmployees.length === 1) {
+      map.panTo({
+        lat: Number(selectedEmployees[0].latitude),
+        lng: Number(selectedEmployees[0].longitude),
+      });
+      map.setZoom(17);
+    } else {
+      const bounds = new google.maps.LatLngBounds();
+
+      selectedEmployees.forEach((employee) => {
+        bounds.extend({
+          lat: Number(employee.latitude),
+          lng: Number(employee.longitude),
+        });
+      });
+
+      map.fitBounds(bounds, 70);
+    }
+
+    return;
+  }
+}
+
+    // ADMIN: initial load / date-filter change la sagle employees fit kara.
+    if (hasInitialAdminFitRef.current) return;
+
+    if (validEmployees.length === 1) {
+      map.panTo({
+        lat: Number(validEmployees[0].latitude),
+        lng: Number(validEmployees[0].longitude),
+      });
+
+      map.setZoom(17);
+    } else {
+      const bounds = new google.maps.LatLngBounds();
+
+      validEmployees.forEach((employee) => {
+        bounds.extend({
+          lat: Number(employee.latitude),
+          lng: Number(employee.longitude),
+        });
+      });
+
+      map.fitBounds(bounds, 70);
+    }
+
+    hasInitialAdminFitRef.current = true;
+  }, [
+    map,
+    employees,
+    isAdmin,
+    resetKey,
+    selectedEmployeeIds,
+  ]);
+
+  return null;
+}
+
 
 function formatDuration(seconds: number) {
   const hours = Math.floor(seconds / 3600);
@@ -469,6 +656,14 @@ export default function FieldTrackingPage() {
   const canStart = hasPermission("live_tracking.start");
   const canStop = hasPermission("live_tracking.stop");
 
+  const {
+  isLoaded: googleMapsLoaded,
+  loadError: googleMapsLoadError,
+} = useJsApiLoader({
+  id: "rockstar-google-maps",
+  googleMapsApiKey: env.googleMapsApiKey,
+});
+
   const [session, setSession] = useState<TrackingSession | null>(null);
   const [current, setCurrent] = useState<GeolocationPosition | null>(null);
   const [error, setError] = useState("");
@@ -545,6 +740,7 @@ const loadGpsDiagnostics = async () => {
   const [cameraPermissionDenied, setCameraPermissionDenied] = useState(false);
   const [leadPhotoUrl, setLeadPhotoUrl] = useState("");
   const [selectedLead, setSelectedLead] = useState<FieldLead | null>(null);
+  const [selectedStopKey, setSelectedStopKey] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState(() => getAsiaKolkataDate());
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<number[]>([]);
   const [employeeSearch, setEmployeeSearch] = useState("");
@@ -849,22 +1045,51 @@ const gpsUploadInFlightRef = useRef(false);
     let active = true;
     let timer: number | null = null;
     let previousNewestId = 0;
-    const loadAlerts = async () => {
-      try {
-        const alerts = await getTrackingAlerts({ status: "open" });
-        if (!active) return;
-        setTrackingAlerts(alerts);
-        const newest = alerts[0];
-        if (newest && Number(newest.id) > previousNewestId) {
-          previousNewestId = Number(newest.id);
-          setNotice(`${newest.employee_name} (${newest.employee_code}) - ${newest.event_type}`);
-        }
-      } catch (reason: unknown) {
-        if (active) setError(getErrorMessage(reason, "Unable to load tracking alerts."));
-      } finally {
-        if (active) timer = window.setTimeout(loadAlerts, 30000);
-      }
-    };
+
+const loadAlerts = async () => {
+  try {
+    const alerts = await getTrackingAlerts({ status: "open" });
+    if (!active) return;
+
+    // Hide suspected interruption alerts from the UI.
+// Hide these alert types from the UI.
+const hiddenEventTypes = [
+  "SUSPECTED_INTERRUPTION",
+  "MANUALLY_STOPPED",
+];
+
+const visibleAlerts = alerts.filter(
+  (alert) =>
+    !hiddenEventTypes.includes(
+      String(alert.event_type || "").toUpperCase()
+    )
+);
+
+    setTrackingAlerts(visibleAlerts);
+
+    // Show notices only for visible alert types.
+    const newest = visibleAlerts[0];
+
+    if (newest && Number(newest.id) > previousNewestId) {
+      previousNewestId = Number(newest.id);
+
+      setNotice(
+        `${newest.employee_name} (${newest.employee_code}) - ${newest.event_type}`
+      );
+    }
+  } catch (reason: unknown) {
+    if (active) {
+      setError(
+        getErrorMessage(reason, "Unable to load tracking alerts.")
+      );
+    }
+  } finally {
+    if (active) {
+      timer = window.setTimeout(loadAlerts, 30000);
+    }
+  }
+};
+
     void loadAlerts();
     return () => {
       active = false;
@@ -2011,164 +2236,296 @@ const hasRoadGeometry = hasMatchedGeometry || hasRecoveredGeometry;
             </span>
           </div>
         )}
-        <MapContainer center={[18.5204, 73.8567]} zoom={12} className="ft-map">
-          <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-          <FollowSelectedBike
-            employee={selectedBikeEmployee}
-            enabled={followSelectedBike}
-          />
-          {visibleLiveEmployees.map((employee) => (
-            employee.latitude != null && employee.longitude != null &&
-            Number.isFinite(Number(employee.latitude)) && Number.isFinite(Number(employee.longitude)) && (
-              <SmoothBikeMarker
-                key={`${employee.employee_id}-${employee.session_id}`}
-                employee={employee}
-                selected={selectedBikeEmployeeId === employee.employee_id}
-                onSelect={(selectedEmployee) => {
-                  setSelectedBikeEmployeeId(selectedEmployee.employee_id);
-                }}
-              />
-            )
-          ))}
-          {routeSegments.map((segment) => {
-            const sessionKey = `${segment.employee_id}-${segment.session_id}`;
-            const matched = matchedRoutes.find(
-              (route) =>
-                route.employee_id === segment.employee_id &&
-                route.session_id === segment.session_id
-            );
-const matchedPositions = matched &&
-  Number(matched.matched_point_count) >= 2 &&
-  ["matched", "partial_match"].includes(matched.match_status)
-  ? matched.segments.filter(
-      (positions) =>
-        Array.isArray(positions) &&
-        positions.length >= 2 &&
-        positions.every(
-          (position) =>
-            Array.isArray(position) &&
-            Number.isFinite(position[0]) &&
-            Number.isFinite(position[1])
-        )
-    )
-  : [];
-const recoveredPositions = matched?.recoveredSegments || [];
-
-if (
-  matchedPositions.length > 0 ||
-  recoveredPositions.length > 0
-) {
-  return [
-    ...matchedPositions.map((positions, index) => (
-      <Polyline
-        key={`${sessionKey}-matched-${index}`}
-        positions={positions}
-        pathOptions={{
-          color: getEmployeeColor(segment.employee_id),
-          weight: 5,
-          opacity: 0.9,
-          lineCap: "round",
-          lineJoin: "round",
-        }}
-      />
-    )),
-    ...recoveredPositions.map((positions, index) => (
-      <Polyline
-        key={`${sessionKey}-recovered-${index}`}
-        positions={positions}
-        pathOptions={{
-          color: getEmployeeColor(segment.employee_id),
-          weight: 5,
-          opacity: 0.85,
-          dashArray: "10 8",
-          lineCap: "round",
-          lineJoin: "round",
-        }}
-      />
-    )),
-  ];
-}
-
-return null;
-          })}
-          {dailyStops.map((stop) => (
-            Number.isFinite(Number(stop.latitude)) && Number.isFinite(Number(stop.longitude)) && (
-              <Marker key={`${stop.employee_id}-${stop.id}`} position={[Number(stop.latitude), Number(stop.longitude)]} icon={L.divIcon({
-                className: "ft-stop-marker",
-                html: `<span style="background-color:${getEmployeeColor(stop.employee_id)}">S${stop.stop_number}</span>`,
-                iconSize: [48, 48],
-                iconAnchor: [24, 48],
-              })}>
-                <Popup>
-                  <strong>Employee: {stop.employee_name}</strong><br />
-                  Stop: {stop.stop_number}<br />
-                  Duration: {formatDuration(Number(stop.duration_seconds) || 0)}<br />
-                  Start: {new Date(stop.started_at).toLocaleString()}<br />
-                  End: {stop.ended_at ? new Date(stop.ended_at).toLocaleString() : "Ongoing"}<br />
-
-<a
-  href={getGoogleMapsLink(Number(stop.latitude), Number(stop.longitude)) || "#"}
-  target="_blank"
-  rel="noopener noreferrer"
-  onClick={(event) => {
-    if (!getGoogleMapsLink(Number(stop.latitude), Number(stop.longitude))) {
-      event.preventDefault();
-    }
+{googleMapsLoadError ? (
+  <div className="ft-map" role="alert">
+    Google Maps load hot nahi. API key ani Google Maps JavaScript API settings check kar.
+  </div>
+) : !googleMapsLoaded ? (
+  <div className="ft-map" role="status">
+    Google Maps loading...
+  </div>
+) : (
+<GoogleMap
+  mapContainerClassName="ft-map"
+  center={{ lat: 18.4575, lng: 73.8508 }}
+  zoom={13}
+  options={{
+    streetViewControl: false,
+    fullscreenControl: true,
+    mapTypeControl: true,
+    clickableIcons: false,
+    mapTypeId: google.maps.MapTypeId.ROADMAP,
   }}
 >
-  Open in Google Maps
-</a>
-                </Popup>
-              </Marker>
+<AutoFocusEmployees
+  employees={visibleLiveEmployees}
+  isAdmin={canAdminView}
+  resetKey={`${selectedDate}:${selectedEmployeeIds
+    .slice()
+    .sort((a, b) => a - b)
+    .join(",")}`}
+  selectedEmployeeIds={selectedEmployeeIds}
+/>
+
+  <FollowSelectedBike
+    employee={selectedBikeEmployee}
+    enabled={followSelectedBike}
+  />
+
+    {visibleLiveEmployees.map((employee) => (
+      employee.latitude != null &&
+      employee.longitude != null &&
+      Number.isFinite(Number(employee.latitude)) &&
+      Number.isFinite(Number(employee.longitude)) && (
+        <SmoothBikeMarker
+          key={`${employee.employee_id}-${employee.session_id}`}
+          employee={employee}
+          selected={selectedBikeEmployeeId === employee.employee_id}
+          onSelect={(selectedEmployee) => {
+            setSelectedBikeEmployeeId(selectedEmployee.employee_id);
+          }}
+        />
+      )
+    ))}
+
+    {routeSegments.map((segment) => {
+      const sessionKey = `${segment.employee_id}-${segment.session_id}`;
+
+      const matched = matchedRoutes.find(
+        (route) =>
+          route.employee_id === segment.employee_id &&
+          route.session_id === segment.session_id
+      );
+
+      const matchedPositions = matched &&
+        Number(matched.matched_point_count) >= 2 &&
+        ["matched", "partial_match"].includes(matched.match_status)
+        ? matched.segments.filter(
+            (positions) =>
+              Array.isArray(positions) &&
+              positions.length >= 2 &&
+              positions.every(
+                (position) =>
+                  Array.isArray(position) &&
+                  Number.isFinite(position[0]) &&
+                  Number.isFinite(position[1])
+              )
+          )
+        : [];
+
+      const recoveredPositions = matched?.recoveredSegments || [];
+
+      return [
+        ...matchedPositions.map((positions, index) => (
+          <PolylineF
+            key={`${sessionKey}-matched-${index}`}
+            path={positions.map((position) => ({
+              lat: Number(position[0]),
+              lng: Number(position[1]),
+            }))}
+            options={{
+              strokeColor: getEmployeeColor(segment.employee_id),
+              strokeOpacity: 0.9,
+              strokeWeight: 5,
+              geodesic: true,
+            }}
+          />
+        )),
+
+        ...recoveredPositions
+          .filter((positions) =>
+            Array.isArray(positions) &&
+            positions.length >= 2 &&
+            positions.every(
+              (position) =>
+                Array.isArray(position) &&
+                Number.isFinite(position[0]) &&
+                Number.isFinite(position[1])
             )
-          ))}
-          {dailyLeads.map((lead) => {
-            if (!Number.isFinite(Number(lead.latitude)) || !Number.isFinite(Number(lead.longitude))) return null;
-            const markerLabel = String(lead.short_name || getLeadTitle(lead)).replace(/[<>&"]/g, "");
-            const markerWidth = Math.max(54, Math.min(230, markerLabel.length * 7 + 16));
-            return (
-              <Marker
-                key={`${lead.employee_id}-${lead.id}`}
-                position={[Number(lead.latitude), Number(lead.longitude)]}
-                icon={L.divIcon({
-                  className: "ft-lead-marker",
-                  html: `<span style="background-color:${getEmployeeColor(lead.employee_id)}">${markerLabel}</span>`,
-                  iconSize: [markerWidth, 30],
-                  iconAnchor: [markerWidth / 2, 30],
-                })}
-                eventHandlers={{ click: () => setSelectedLead(lead) }}
-              >
-                <Popup>
-                  <strong>{getLeadTitle(lead)}</strong><br />
-                  Short name: {lead.short_name}<br />
-                  Employee: {lead.employee_name || "Employee"}<br />
-                  Contact: {lead.phone || "-"}<br />
-                  Created: {new Date(lead.submitted_at).toLocaleString()}<br />
+          )
+          .map((positions, index) => (
+            <PolylineF
+              key={`${sessionKey}-recovered-${index}`}
+              path={positions.map((position) => ({
+                lat: Number(position[0]),
+                lng: Number(position[1]),
+              }))}
+              options={{
+                strokeColor: getEmployeeColor(segment.employee_id),
+                strokeOpacity: 0.85,
+                strokeWeight: 5,
+                icons: [{
+                  icon: {
+                    path: "M 0,-1 0,1",
+                    strokeOpacity: 1,
+                    scale: 3,
+                  },
+                  offset: "0",
+                  repeat: "14px",
+                }],
+              }}
+            />
+          )),
+      ];
+    })}
 
-<div>
-  <strong>Location</strong>
-  <div>
-    <a
-      href={getGoogleMapsLink(
-        Number(lead.latitude),
-        Number(lead.longitude)
-      ) || "#"}
-      target="_blank"
-      rel="noopener noreferrer"
-    >
-      Open in Google Maps
-    </a>
-  </div>
-</div>
+    {dailyStops.map((stop) => {
+      if (
+        !Number.isFinite(Number(stop.latitude)) ||
+        !Number.isFinite(Number(stop.longitude))
+      ) return null;
 
-                  Status: {lead.status}<br />
-                  Conversion: {lead.status === "converted" ? "Converted" : "Not converted"}
-                </Popup>
-              </Marker>
-            );
-          })}
-          <FocusLead lead={selectedLead} />
-        </MapContainer>
+      const stopKey = `${stop.employee_id}-${stop.id}`;
+
+      return (
+        <React.Fragment key={stopKey}>
+          <MarkerF
+            position={{
+              lat: Number(stop.latitude),
+              lng: Number(stop.longitude),
+            }}
+            label={{
+              text: `S${stop.stop_number}`,
+              color: "#ffffff",
+              fontWeight: "bold",
+            }}
+            icon={{
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 15,
+              fillColor: getEmployeeColor(stop.employee_id),
+              fillOpacity: 1,
+              strokeColor: "#ffffff",
+              strokeWeight: 2,
+            }}
+            onClick={() => {
+              setSelectedStopKey(stopKey);
+              setSelectedLead(null);
+            }}
+          />
+
+          {selectedStopKey === stopKey && (
+            <InfoWindowF
+              position={{
+                lat: Number(stop.latitude),
+                lng: Number(stop.longitude),
+              }}
+              onCloseClick={() => setSelectedStopKey(null)}
+            >
+              <div>
+                <strong>Employee: {stop.employee_name}</strong>
+                <br />
+                Stop: {stop.stop_number}
+                <br />
+                Duration: {formatDuration(Number(stop.duration_seconds) || 0)}
+                <br />
+                Start: {new Date(stop.started_at).toLocaleString()}
+                <br />
+                End: {stop.ended_at
+                  ? new Date(stop.ended_at).toLocaleString()
+                  : "Ongoing"}
+                <br />
+                <a
+                  href={getGoogleMapsLink(
+                    Number(stop.latitude),
+                    Number(stop.longitude)
+                  ) || "#"}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open in Google Maps
+                </a>
+              </div>
+            </InfoWindowF>
+          )}
+        </React.Fragment>
+      );
+    })}
+
+    {dailyLeads.map((lead) => {
+      if (
+        !Number.isFinite(Number(lead.latitude)) ||
+        !Number.isFinite(Number(lead.longitude))
+      ) return null;
+
+      const markerLabel = String(
+        lead.short_name || getLeadTitle(lead)
+      ).slice(0, 30);
+
+      const isSelected = selectedLead?.id === lead.id;
+
+      return (
+        <React.Fragment key={`${lead.employee_id}-${lead.id}`}>
+          <MarkerF
+            position={{
+              lat: Number(lead.latitude),
+              lng: Number(lead.longitude),
+            }}
+            title={getLeadTitle(lead)}
+            label={{
+              text: markerLabel,
+              color: "#ffffff",
+              fontWeight: "bold",
+              fontSize: "11px",
+            }}
+            icon={{
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 9,
+              fillColor: getEmployeeColor(lead.employee_id),
+              fillOpacity: 1,
+              strokeColor: "#ffffff",
+              strokeWeight: 2,
+            }}
+            onClick={() => {
+              setSelectedLead(lead);
+              setSelectedStopKey(null);
+            }}
+          />
+
+          {isSelected && (
+            <InfoWindowF
+              position={{
+                lat: Number(lead.latitude),
+                lng: Number(lead.longitude),
+              }}
+              onCloseClick={() => setSelectedLead(null)}
+            >
+              <div>
+                <strong>{getLeadTitle(lead)}</strong>
+                <br />
+                Short name: {lead.short_name}
+                <br />
+                Employee: {lead.employee_name || "Employee"}
+                <br />
+                Contact: {lead.phone || "-"}
+                <br />
+                Created: {new Date(lead.submitted_at).toLocaleString()}
+                <br />
+                Status: {lead.status}
+                <br />
+                Conversion: {lead.status === "converted"
+                  ? "Converted"
+                  : "Not converted"}
+                <br />
+                <a
+                  href={getGoogleMapsLink(
+                    Number(lead.latitude),
+                    Number(lead.longitude)
+                  ) || "#"}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open in Google Maps
+                </a>
+              </div>
+            </InfoWindowF>
+          )}
+        </React.Fragment>
+      );
+    })}
+
+    <FocusLead lead={selectedLead} />
+  </GoogleMap>
+)}
       </section>
 
       {selectedLead && (
