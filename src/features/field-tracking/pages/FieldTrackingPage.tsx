@@ -74,13 +74,26 @@ function getErrorMessage(reason: unknown, fallback: string) {
 
 
 const FieldTrackingNative = registerPlugin<{
-  requestPermissions(): Promise<{ granted: boolean }>;
+  getPermissionStatus(): Promise<{
+  locationEnabled: boolean;
+  preciseLocationGranted: boolean;
+  backgroundLocationGranted: boolean;
+  notificationsGranted: boolean;
+  internetAvailable: boolean;
+}>;
+
+requestPreciseLocation(): Promise<{ granted: boolean }>;
+openAppSettings(): Promise<void>;
+
+requestNotifications(): Promise<{ granted: boolean }>;
+
+openLocationSettings(): Promise<void>;
+openBackgroundLocationSettings(): Promise<void>;
+openInternetPanel(): Promise<void>;
   start(options: { sessionId: number; apiBaseUrl: string; accessToken: string; refreshToken: string }): Promise<{ started: boolean }>;
   stop(): Promise<{ stopped: boolean }>;
   flushBeforeStop(): Promise<{ flushed: boolean }>;
   resume(): Promise<{ resumed: boolean }>;
-  openAppSettings(): Promise<void>;
-  openBatteryOptimizationSettings(): Promise<void>;
   getAuthTokens(): Promise<{
     accessToken: string;
     refreshToken: string;
@@ -650,6 +663,7 @@ function isDailyTrackingDelta(
   return "incremental" in data && data.incremental === true;
 }
 
+
 export default function FieldTrackingPage() {
   const { hasPermission, hasAnyPermission } = useAuthContext();
   const canAdminView = hasPermission("live_tracking.view_all");
@@ -664,6 +678,27 @@ export default function FieldTrackingPage() {
   googleMapsApiKey: env.googleMapsApiKey,
 });
 
+  const [pendingPermissionAction, setPendingPermissionAction] = useState<
+    "start" | "lead" | null
+  >(null);
+
+  const [permissionCheckBusy, setPermissionCheckBusy] = useState(false);
+
+  const permissionResumeRef = useRef(false);
+
+  const checkDevicePermissions = async () => {
+    if (!Capacitor.isNativePlatform()) {
+      return {
+        locationEnabled: true,
+        preciseLocationGranted: true,
+        backgroundLocationGranted: true,
+        notificationsGranted: true,
+        internetAvailable: navigator.onLine,
+      };
+    }
+
+    return await FieldTrackingNative.getPermissionStatus();
+  };
   const [session, setSession] = useState<TrackingSession | null>(null);
   const [current, setCurrent] = useState<GeolocationPosition | null>(null);
   const [error, setError] = useState("");
@@ -1292,6 +1327,7 @@ const schedule = (delay = hasActiveTracking ? 10000 : 60000) => {
     };
   }, [session?.id, session?.status]);
 
+
 const handleStart = async () => {
   setError("");
   setNotice("");
@@ -1301,21 +1337,79 @@ const handleStart = async () => {
     return;
   }
 
+  if (permissionCheckBusy) return;
+
   setBusy(true);
+  setPermissionCheckBusy(true);
   setUploadProgress(0);
 
   try {
     if (Capacitor.isNativePlatform()) {
-      // First obtain all required Android permissions.
-      const permissionResult =
-        await FieldTrackingNative.requestPermissions();
+      let status = await checkDevicePermissions();
 
-      if (!permissionResult?.granted) {
-        throw new Error("All required permissions are needed to start tracking.");
+      if (!status.locationEnabled) {
+        setPendingPermissionAction("start");
+        setError(
+          "Turn On Device Location: Your device location is currently turned OFF. Please turn ON Location Services to start tracking your field visits."
+        );
+        await FieldTrackingNative.openLocationSettings();
+        return;
       }
+
+      if (!status.preciseLocationGranted) {
+        const result = await FieldTrackingNative.requestPreciseLocation();
+
+        if (!result.granted) {
+          setPendingPermissionAction(null);
+          setError(
+            'Allow Precise Location: Please enable Precise Location to accurately track your movements and record the correct travel route.'
+          );
+          return;
+        }
+
+        status = await checkDevicePermissions();
+      }
+
+      if (!status.backgroundLocationGranted) {
+        setPendingPermissionAction("start");
+        setError(
+          'Allow Background Location: Please select "Allow all the time" to continue tracking even when the app is minimized or your phone screen is locked.'
+        );
+        await FieldTrackingNative.openBackgroundLocationSettings();
+        return;
+      }
+
+      if (!status.notificationsGranted) {
+        const result = await FieldTrackingNative.requestNotifications();
+
+        if (!result.granted) {
+          setPendingPermissionAction(null);
+          setError(
+            "Allow Notifications: Please allow notifications so you can see the Field Tracking status while tracking is active."
+          );
+          return;
+        }
+
+        status = await checkDevicePermissions();
+      }
+
+      if (!status.internetAvailable) {
+        setPendingPermissionAction("start");
+        setError(
+          "Internet Connection Required: Your internet connection is currently OFF. Please turn ON Wi-Fi or Mobile Data to start Field Tracking and sync your location data."
+        );
+        await FieldTrackingNative.openInternetPanel();
+        return;
+      }
+    } else if (!navigator.onLine) {
+      setError(
+        "Internet Connection Required: Please turn ON your internet connection to start Field Tracking."
+      );
+      return;
     }
 
-    // Verify that GPS is actually working.
+    setPendingPermissionAction(null);
+
     await new Promise<void>((resolve, reject) =>
       navigator.geolocation.getCurrentPosition(
         () => resolve(),
@@ -1328,7 +1422,6 @@ const handleStart = async () => {
       )
     );
 
-    // Create backend session only after permissions are granted.
     const nextSession = await startTracking();
 
     if (Capacitor.isNativePlatform()) {
@@ -1369,8 +1462,10 @@ const handleStart = async () => {
     setError(reason?.message || "Unable to start tracking.");
   } finally {
     setBusy(false);
+    setPermissionCheckBusy(false);
   }
 };
+
 
   const handleStop = async () => {
     if (!session) return;
@@ -1395,23 +1490,116 @@ const handleStart = async () => {
     }
   };
 
-  const openLeadForm = () => {
-    setError("");
-    setPhotoValidationError(false);
-    if (!navigator.geolocation) {
-      setError("GPS is not available.");
+
+const openLeadForm = async () => {
+  setError("");
+  setNotice("");
+  setPhotoValidationError(false);
+
+  if (!navigator.geolocation) {
+    setError("GPS is not available.");
+    return;
+  }
+
+  if (permissionCheckBusy) return;
+
+  setPermissionCheckBusy(true);
+
+  try {
+    if (Capacitor.isNativePlatform()) {
+      let status = await checkDevicePermissions();
+
+      if (!status.locationEnabled) {
+        setPendingPermissionAction("lead");
+        setError(
+          "Turn On Device Location: Your device location is currently turned OFF. Please turn ON Location Services to capture your current location."
+        );
+        await FieldTrackingNative.openLocationSettings();
+        return;
+      }
+
+      if (!status.preciseLocationGranted) {
+        const result = await FieldTrackingNative.requestPreciseLocation();
+
+        if (!result.granted) {
+          setPendingPermissionAction(null);
+          setError(
+            "Allow Precise Location: Please enable Precise Location to accurately record your current location."
+          );
+          return;
+        }
+
+        status = await checkDevicePermissions();
+      }
+
+      if (!status.internetAvailable) {
+        setPendingPermissionAction("lead");
+        setError(
+          "Internet Connection Required: Please turn ON your internet connection to continue creating a lead at your current location."
+        );
+        await FieldTrackingNative.openInternetPanel();
+        return;
+      }
+    } else if (!navigator.onLine) {
+      setError(
+        "Internet Connection Required: Please turn ON your internet connection to continue creating a lead at your current location."
+      );
       return;
     }
+
+    setPendingPermissionAction(null);
+
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setCurrent(position);
         setLeadFormStep("type");
         setLeadFormOpen(true);
       },
-      (reason) => setError(reason.message || "GPS permission is required."),
+      (reason) => {
+        setError(reason.message || "GPS permission is required.");
+      },
       { enableHighAccuracy: true, timeout: 15000 }
     );
-  };
+  } catch (reason: any) {
+    setError(reason?.message || "Unable to get current location.");
+  } finally {
+    setPermissionCheckBusy(false);
+  }
+};
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    const handleAppVisible = async () => {
+      if (document.visibilityState !== "visible") return;
+      if (!pendingPermissionAction || permissionResumeRef.current) return;
+
+      permissionResumeRef.current = true;
+
+      try {
+        const action = pendingPermissionAction;
+
+        // Re-check and continue the pending action.
+        setPendingPermissionAction(null);
+
+        if (action === "start") {
+          await handleStart();
+        } else if (action === "lead") {
+          await openLeadForm();
+        }
+      } catch (error: any) {
+        setError(error?.message || "Unable to resume the requested action.");
+      } finally {
+        permissionResumeRef.current = false;
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleAppVisible);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleAppVisible);
+    };
+  }, [pendingPermissionAction]);
 
   const resetLeadTypeFields = () => {
     cameraRequestIdRef.current += 1;
@@ -2351,19 +2539,11 @@ const hasRoadGeometry = hasMatchedGeometry || hasRecoveredGeometry;
                 lng: Number(position[1]),
               }))}
               options={{
-                strokeColor: getEmployeeColor(segment.employee_id),
-                strokeOpacity: 0.85,
-                strokeWeight: 5,
-                icons: [{
-                  icon: {
-                    path: "M 0,-1 0,1",
-                    strokeOpacity: 1,
-                    scale: 3,
-                  },
-                  offset: "0",
-                  repeat: "14px",
-                }],
-              }}
+  strokeColor: getEmployeeColor(segment.employee_id),
+  strokeOpacity: 1,
+  strokeWeight: 5,
+  geodesic: false,
+}}
             />
           )),
       ];

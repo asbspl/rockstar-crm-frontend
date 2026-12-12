@@ -5,6 +5,10 @@ import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.provider.Settings;
 import com.getcapacitor.annotation.Permission;
@@ -15,8 +19,6 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-
-import org.json.JSONObject;
 
 @CapacitorPlugin(
     name = "FieldTracking",
@@ -45,109 +47,178 @@ import org.json.JSONObject;
 public class FieldTrackingPlugin extends Plugin {
 
 @PluginMethod
-public void requestPermissions(PluginCall call) {
-    continuePermissionFlow(call);
-}
-
-private void continuePermissionFlow(PluginCall call) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-        getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED) {
-
-        requestPermissionForAlias(
-            "location",
-            call,
-            "locationPermissionCallback"
-        );
-        return;
-    }
-
-    continueBackgroundPermission(call);
-}
-
-@PermissionCallback
-private void locationPermissionCallback(PluginCall call) {
-    if (getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-        != PackageManager.PERMISSION_GRANTED) {
-
-        call.reject("Precise Location permission is required. Allow precise location and retry.");
-        return;
-    }
-
-    continueBackgroundPermission(call);
-}
-
-private void continueBackgroundPermission(PluginCall call) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-        getContext().checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            != PackageManager.PERMISSION_GRANTED) {
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Intent intent = new Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:" + getContext().getPackageName())
+public void getPermissionStatus(PluginCall call) {
+    try {
+        boolean locationEnabled = false;
+        LocationManager locationManager =
+            (LocationManager) getContext().getSystemService(
+                android.content.Context.LOCATION_SERVICE
             );
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
 
-            call.reject(
-                "Enable Background Location: App Settings > Permissions > Location > Allow all the time. Then tap Start Tracking again."
-            );
-            return;
+        if (locationManager != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                locationEnabled = locationManager.isLocationEnabled();
+            } else {
+                locationEnabled =
+                    locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            }
         }
 
-        requestPermissionForAlias(
-            "backgroundLocation",
-            call,
-            "backgroundLocationPermissionCallback"
-        );
+        boolean preciseLocationGranted =
+            getContext().checkSelfPermission(
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED;
+
+        boolean backgroundLocationGranted =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+            || getContext().checkSelfPermission(
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED;
+
+        boolean notificationsGranted =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+            || getContext().checkSelfPermission(
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED;
+
+        ConnectivityManager connectivityManager =
+            (ConnectivityManager) getContext().getSystemService(
+                android.content.Context.CONNECTIVITY_SERVICE
+            );
+
+        boolean internetAvailable = false;
+
+        if (connectivityManager != null) {
+            Network network = connectivityManager.getActiveNetwork();
+
+            if (network != null) {
+                NetworkCapabilities capabilities =
+                    connectivityManager.getNetworkCapabilities(network);
+
+                internetAvailable =
+                    capabilities != null
+                    && capabilities.hasCapability(
+                        NetworkCapabilities.NET_CAPABILITY_INTERNET
+                    );
+            }
+        }
+
+        JSObject result = new JSObject();
+        result.put("locationEnabled", locationEnabled);
+        result.put("preciseLocationGranted", preciseLocationGranted);
+        result.put("backgroundLocationGranted", backgroundLocationGranted);
+        result.put("notificationsGranted", notificationsGranted);
+        result.put("internetAvailable", internetAvailable);
+
+        call.resolve(result);
+
+    } catch (Exception error) {
+        call.reject("Unable to check device permissions.", error);
+    }
+}
+
+@PluginMethod
+public void requestPreciseLocation(PluginCall call) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+        getContext().checkSelfPermission(
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED) {
+
+        call.resolve(new JSObject().put("granted", true));
         return;
     }
 
-    continueNotificationPermission(call);
+    requestPermissionForAlias(
+        "location",
+        call,
+        "preciseLocationPermissionCallback"
+    );
 }
 
-@PermissionCallback
-private void backgroundLocationPermissionCallback(PluginCall call) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-        getContext().checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            != PackageManager.PERMISSION_GRANTED) {
-
-        call.reject("Background Location permission is required. Allow it and retry.");
-        return;
-    }
-
-    continueNotificationPermission(call);
-}
-
-private void continueNotificationPermission(PluginCall call) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+@PluginMethod
+public void requestNotifications(PluginCall call) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         getContext().checkSelfPermission(
             Manifest.permission.POST_NOTIFICATIONS
-        ) != PackageManager.PERMISSION_GRANTED) {
+        ) == PackageManager.PERMISSION_GRANTED) {
 
-        requestPermissionForAlias(
-            "notifications",
-            call,
-            "notificationPermissionCallback"
-        );
+        call.resolve(new JSObject().put("granted", true));
         return;
     }
 
-    call.resolve(new JSObject().put("granted", true));
+    requestPermissionForAlias(
+        "notifications",
+        call,
+        "notificationPermissionCallback"
+    );
 }
 
 @PermissionCallback
 private void notificationPermissionCallback(PluginCall call) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED) {
+    boolean granted =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        getContext().checkSelfPermission(
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED;
 
-        call.reject("Notification permission is required. Allow notifications and retry.");
-        return;
+    call.resolve(new JSObject().put("granted", granted));
+}
+
+@PluginMethod
+public void openLocationSettings(PluginCall call) {
+    try {
+        Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+        call.resolve();
+    } catch (Exception error) {
+        call.reject("Unable to open Location Settings.", error);
     }
+}
 
-    call.resolve(new JSObject().put("granted", true));
+@PluginMethod
+public void openBackgroundLocationSettings(PluginCall call) {
+    try {
+        Intent intent = new Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:" + getContext().getPackageName())
+        );
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+        call.resolve();
+    } catch (Exception error) {
+        call.reject("Unable to open App Permission Settings.", error);
+    }
+}
+
+@PluginMethod
+public void openInternetPanel(PluginCall call) {
+    try {
+        Intent intent;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            intent = new Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY);
+        } else {
+            intent = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+        }
+
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+        call.resolve();
+    } catch (Exception error) {
+        call.reject("Unable to open Internet Settings.", error);
+    }
+}
+
+@PermissionCallback
+private void preciseLocationPermissionCallback(PluginCall call) {
+    boolean granted =
+        getContext().checkSelfPermission(
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED;
+
+    call.resolve(new JSObject().put("granted", granted));
 }
 
 
@@ -263,14 +334,6 @@ public void stop(PluginCall call) {
         JSObject result = new JSObject();
         result.put("resumed", true);
         call.resolve(result);
-    }
-
-    @PluginMethod
-    public void openBatteryOptimizationSettings(PluginCall call) {
-        Intent intent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        getContext().startActivity(intent);
-        call.resolve();
     }
 
     @PluginMethod
