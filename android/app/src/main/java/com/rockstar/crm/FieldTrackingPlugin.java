@@ -13,6 +13,7 @@ import android.os.Build;
 import android.provider.Settings;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import android.os.PowerManager;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -104,12 +105,27 @@ public void getPermissionStatus(PluginCall call) {
             }
         }
 
+        PowerManager powerManager =
+    (PowerManager) getContext().getSystemService(
+        android.content.Context.POWER_SERVICE
+    );
+
+boolean batteryOptimizationIgnored =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+    (powerManager != null &&
+        powerManager.isIgnoringBatteryOptimizations(
+            getContext().getPackageName()
+        ));
+
+
+
         JSObject result = new JSObject();
         result.put("locationEnabled", locationEnabled);
         result.put("preciseLocationGranted", preciseLocationGranted);
         result.put("backgroundLocationGranted", backgroundLocationGranted);
         result.put("notificationsGranted", notificationsGranted);
         result.put("internetAvailable", internetAvailable);
+        result.put("batteryOptimizationIgnored", batteryOptimizationIgnored);
 
         call.resolve(result);
 
@@ -335,6 +351,31 @@ public void stop(PluginCall call) {
         result.put("resumed", true);
         call.resolve(result);
     }
+
+    @PluginMethod
+public void openBatteryOptimizationSettings(PluginCall call) {
+    try {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            call.resolve();
+            return;
+        }
+
+        Intent intent = new Intent(
+            Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+        );
+
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+
+        call.resolve();
+
+    } catch (Exception error) {
+        call.reject(
+            "Unable to open Battery Optimization Settings.",
+            error
+        );
+    }
+}
 
     @PluginMethod
     public void openAppSettings(PluginCall call) {
