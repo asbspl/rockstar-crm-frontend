@@ -301,8 +301,6 @@ function FollowSelectedBike({
   return null;
 }
 
-
-
 type AutoFocusEmployeesProps = {
   employees: LiveEmployee[];
   isAdmin: boolean;
@@ -323,10 +321,14 @@ function AutoFocusEmployees({
   useEffect(() => {
     if (!map) return;
 
+    // Date kiwa employee filter change zala tar navin focus allow kara.
     if (previousResetKeyRef.current !== resetKey) {
       previousResetKeyRef.current = resetKey;
       hasInitialAdminFitRef.current = false;
     }
+
+    // Ekda focus zalyavar GPS updates mule map punha move karu naka.
+    if (hasInitialAdminFitRef.current) return;
 
     const validEmployees = employees.filter((employee) => {
       const lat = Number(employee.latitude);
@@ -345,7 +347,7 @@ function AutoFocusEmployees({
 
     if (validEmployees.length === 0) return;
 
-    // EMPLOYEE LOGIN: swatachya latest GPS location var focus.
+    // EMPLOYEE: first load la latest GPS location var focus.
     if (!isAdmin) {
       const latestEmployee = validEmployees.reduce((latest, employee) =>
         new Date(employee.captured_at || 0).getTime() >
@@ -360,42 +362,44 @@ function AutoFocusEmployees({
       });
 
       map.setZoom(17);
+      hasInitialAdminFitRef.current = true;
       return;
     }
 
-    // ADMIN: employee select kela tar tyachya location var zoom.
-if (selectedEmployeeIds.length > 0) {
-  const selectedEmployees = validEmployees.filter((employee) =>
-    selectedEmployeeIds.includes(employee.employee_id)
-  );
+    // ADMIN: selected employees astil tar tyannach focus kara.
+    if (selectedEmployeeIds.length > 0) {
+      const selectedEmployees = validEmployees.filter((employee) =>
+        selectedEmployeeIds.includes(employee.employee_id)
+      );
 
-  if (selectedEmployees.length > 0) {
-    if (selectedEmployees.length === 1) {
-      map.panTo({
-        lat: Number(selectedEmployees[0].latitude),
-        lng: Number(selectedEmployees[0].longitude),
-      });
-      map.setZoom(17);
-    } else {
-      const bounds = new google.maps.LatLngBounds();
+      // Selected employees cha GPS data yeiparyant wait kara.
+      if (selectedEmployees.length === 0) return;
 
-      selectedEmployees.forEach((employee) => {
-        bounds.extend({
-          lat: Number(employee.latitude),
-          lng: Number(employee.longitude),
+      if (selectedEmployees.length === 1) {
+        map.panTo({
+          lat: Number(selectedEmployees[0].latitude),
+          lng: Number(selectedEmployees[0].longitude),
         });
-      });
 
-      map.fitBounds(bounds, 70);
+        map.setZoom(17);
+      } else {
+        const bounds = new google.maps.LatLngBounds();
+
+        selectedEmployees.forEach((employee) => {
+          bounds.extend({
+            lat: Number(employee.latitude),
+            lng: Number(employee.longitude),
+          });
+        });
+
+        map.fitBounds(bounds, 70);
+      }
+
+      hasInitialAdminFitRef.current = true;
+      return;
     }
 
-    return;
-  }
-}
-
-    // ADMIN: initial load / date-filter change la sagle employees fit kara.
-    if (hasInitialAdminFitRef.current) return;
-
+    // ADMIN: initial load la sagle employees ekdach fit kara.
     if (validEmployees.length === 1) {
       map.panTo({
         lat: Number(validEmployees[0].latitude),

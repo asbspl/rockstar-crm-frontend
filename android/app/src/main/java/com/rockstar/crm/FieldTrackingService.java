@@ -1,7 +1,6 @@
 package com.rockstar.crm;
 
 import android.Manifest;
-import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -21,6 +20,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.webkit.CookieManager;
+import android.os.PowerManager;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
@@ -51,8 +51,6 @@ private static final long NETWORK_INTERVAL_MS = 15000;
 private static final float GPS_MIN_DISTANCE_METERS = 0f;
 private static final float NETWORK_MIN_DISTANCE_METERS = 0f;
 
-private static final long MIN_POINT_INTERVAL_MS = 0;
-
 private static final long UPLOAD_INTERVAL_MS = 30000;
 private static final long HEARTBEAT_INTERVAL_MS = 30000;
 
@@ -62,6 +60,11 @@ private static final int PAUSE_AT_POINTS = MAX_QUEUED_POINTS - 2;
 private static final int UPLOAD_BATCH_SIZE = 50;
 
 private HandlerThread locationThread;
+
+private PowerManager.WakeLock trackingWakeLock;
+
+private static final long TRACKING_WAKELOCK_TIMEOUT_MS =
+    11L * 60L * 60L * 1000L;
 
     public interface FlushCallback {
         void onComplete(boolean flushed);
@@ -86,7 +89,6 @@ private volatile boolean serviceDestroyed = false;
 private volatile String accessToken;
 private volatile String refreshToken;
     private Location lastAcceptedLocation;
-    private long lastAcceptedElapsedRealtime;
     private boolean locationUpdatesRegistered;
 private boolean flushSchedulerStarted;
 private volatile boolean queueAtCapacity;
@@ -96,6 +98,77 @@ private volatile boolean manualStopInProgress;
     private long retryAtMillis;
     private long lastGpsCapturedAt;
     private long lastSuccessfulSyncAt;
+
+private static final long LOCATION_WATCHDOG_INTERVAL_MS = 30000L;
+private static final long LOCATION_STALE_AFTER_MS = 120000L;
+private static final long LOCATION_RETRY_INTERVAL_MS = 30000L;
+
+private volatile long lastLocationCallbackElapsedRealtime = 0L;
+private volatile long lastLocationRegistrationAttemptElapsedRealtime = 0L;
+
+private final Runnable locationWatchdog = new Runnable() {
+    @Override
+    public void run() {
+        if (serviceDestroyed) return;
+
+        try {
+            if (stoppingForFlush || manualStopInProgress || queueAtCapacity) {
+                return;
+            }
+
+            long now = SystemClock.elapsedRealtime();
+
+            long lastCallback = lastLocationCallbackElapsedRealtime;
+            long lastAttempt = lastLocationRegistrationAttemptElapsedRealtime;
+
+            boolean callbackStale =
+                lastCallback == 0L ||
+                now - lastCallback >= LOCATION_STALE_AFTER_MS;
+
+            boolean registrationMissing = !locationUpdatesRegistered;
+
+            boolean retryAllowed =
+                lastAttempt == 0L ||
+                now - lastAttempt >= LOCATION_RETRY_INTERVAL_MS;
+
+            if ((callbackStale || registrationMissing) && retryAllowed) {
+
+                android.util.Log.w(
+                    "FieldTracking",
+                    "GPS WATCHDOG: Location callback missing. Re-registering."
+                );
+
+                lastLocationRegistrationAttemptElapsedRealtime = now;
+
+                pauseLocationUpdates();
+
+                registerLocationUpdates();
+
+                android.util.Log.i(
+                    "FieldTracking",
+                    "GPS WATCHDOG: GPS registered="
+                        + locationUpdatesRegistered
+                        + ", callback age="
+                        + (lastCallback == 0L ? -1 : now - lastCallback)
+                );
+            }
+
+        } catch (Exception error) {
+            android.util.Log.e(
+                "FieldTracking",
+                "GPS Watchdog recovery failed.",
+                error
+            );
+        } finally {
+            if (!serviceDestroyed) {
+                mainHandler.postDelayed(
+                    this,
+                    LOCATION_WATCHDOG_INTERVAL_MS
+                );
+            }
+        }
+    }
+};
 
 
     @Override
@@ -109,8 +182,91 @@ locationThread.start();
         queueDb = new FieldTrackingQueueDb(this);
     }
 
+private void acquireTrackingWakeLock() {
+    try {
+        PowerManager powerManager =
+            (PowerManager) getSystemService(Context.POWER_SERVICE);
+
+        if (powerManager == null) {
+            android.util.Log.e(
+                "FieldTracking",
+                "PowerManager unavailable."
+            );
+            return;
+        }
+
+        if (trackingWakeLock == null) {
+            trackingWakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "RockstarCRM:FieldTracking"
+            );
+
+            trackingWakeLock.setReferenceCounted(false);
+        }
+
+        if (!trackingWakeLock.isHeld()) {
+            trackingWakeLock.acquire(
+                TRACKING_WAKELOCK_TIMEOUT_MS
+            );
+
+            android.util.Log.i(
+                "FieldTracking",
+                "Tracking WakeLock acquired."
+            );
+        }
+
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "WakeLock acquire failed.",
+            error
+        );
+    }
+}
+
+private void startLocationWatchdog() {
+    mainHandler.removeCallbacks(locationWatchdog);
+
+    if (lastLocationCallbackElapsedRealtime == 0L) {
+        lastLocationCallbackElapsedRealtime =
+            SystemClock.elapsedRealtime();
+    }
+
+    mainHandler.postDelayed(
+        locationWatchdog,
+        LOCATION_WATCHDOG_INTERVAL_MS
+    );
+
+    android.util.Log.i(
+        "FieldTracking",
+        "GPS Watchdog started."
+    );
+}
+
+private void releaseTrackingWakeLock() {
+    try {
+        if (trackingWakeLock != null && trackingWakeLock.isHeld()) {
+            trackingWakeLock.release();
+
+            android.util.Log.i(
+                "FieldTracking",
+                "Tracking WakeLock released."
+            );
+        }
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "WakeLock release failed.",
+            error
+        );
+    }
+}
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+
+
+
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         int previousSessionId = sessionId;
         if (intent != null) {
@@ -141,16 +297,22 @@ locationThread.start();
         if (previousSessionId != sessionId) {
             synchronized (locationLock) {
                 lastAcceptedLocation = null;
-                lastAcceptedElapsedRealtime = 0;
             }
         }
 
-        startForeground(1001, buildNotification(false));
+startForeground(1001, buildNotification(false));
+acquireTrackingWakeLock();
+
+lastLocationCallbackElapsedRealtime =
+    SystemClock.elapsedRealtime();
+
+lastLocationRegistrationAttemptElapsedRealtime = 0L;
         if (queueDb.getCount() >= PAUSE_AT_POINTS) {
             pauseForFullQueue();
         } else {
             registerLocationUpdates();
         }
+        startLocationWatchdog();
 
         if (!flushSchedulerStarted) {
             flushSchedulerStarted = true;
@@ -232,6 +394,9 @@ locationThread.start();
 public void onLocationChanged(Location location) {
     if (location == null || stoppingForFlush || serviceDestroyed) return;
 
+    lastLocationCallbackElapsedRealtime =
+    SystemClock.elapsedRealtime();
+
     if (sessionId <= 0) {
         recordLocationDiagnostic(location, false, "NO_ACTIVE_SESSION");
         return;
@@ -253,7 +418,6 @@ public void onLocationChanged(Location location) {
 
     synchronized (locationLock) {
         lastAcceptedLocation = new Location(location);
-        lastAcceptedElapsedRealtime = SystemClock.elapsedRealtime();
 
         lastGpsCapturedAt = location.getTime() > 0
             ? location.getTime()
@@ -1039,7 +1203,7 @@ public void flushBeforeStop(FlushCallback callback) {
 stoppingForFlush = true;
 manualStopInProgress = false;
 
-        pauseLocationUpdates();
+pauseLocationUpdates();
 
 try {
     locationPersistenceExecutor.execute(() -> {
@@ -1133,9 +1297,15 @@ manualStopInProgress = false;
             pauseForFullQueue();
             return;
         }
-        queueAtCapacity = false;
-        registerLocationUpdates();
-        updateNotification(false);
+queueAtCapacity = false;
+
+lastLocationCallbackElapsedRealtime =
+    SystemClock.elapsedRealtime();
+
+registerLocationUpdates();
+startLocationWatchdog();
+
+updateNotification(false);
     }
 
     public static void flushRunningService(FlushCallback callback) {
@@ -1186,6 +1356,18 @@ manualStopInProgress = false;
     }
 
     @Override
+public void onTaskRemoved(Intent rootIntent) {
+    android.util.Log.w(
+        "FieldTracking",
+        "App removed from Recent Apps. Foreground tracking service should continue."
+    );
+
+    // Do not stop the service here.
+    // Manifest stopWithTask=false allows the service to continue.
+    super.onTaskRemoved(rootIntent);
+}
+
+    @Override
     public void onDestroy() {
        if (!manualStopInProgress) {
     enqueueTrackingEvent(
@@ -1194,8 +1376,17 @@ manualStopInProgress = false;
         "android"
     );
 }
-        pauseLocationUpdates();
-        if (locationManager != null) locationManager.removeUpdates(this);
+
+mainHandler.removeCallbacks(locationWatchdog);
+
+pauseLocationUpdates();
+
+releaseTrackingWakeLock();
+
+if (locationManager != null) {
+    locationManager.removeUpdates(this);
+}
+
 serviceDestroyed = true;
 
 if (runningService == this) {
