@@ -20,6 +20,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import android.app.AlarmManager;
 
 @CapacitorPlugin(
     name = "FieldTracking",
@@ -433,23 +434,93 @@ public void openBatteryOptimizationSettings(PluginCall call) {
         }
     }
 
-        @PluginMethod
-    public void getDiagnostics(PluginCall call) {
-        try {
-            SharedPreferences prefs = getContext().getSharedPreferences(
-                "field_tracking",
-                android.content.Context.MODE_PRIVATE
+@PluginMethod
+public void getDiagnostics(PluginCall call) {
+    try {
+        SharedPreferences prefs = getContext().getSharedPreferences(
+            "field_tracking",
+            android.content.Context.MODE_PRIVATE
+        );
+
+        org.json.JSONArray gpsLogs = new org.json.JSONArray(
+            prefs.getString("gps_diagnostics", "[]")
+        );
+
+        org.json.JSONArray lifecycleLogs = new org.json.JSONArray(
+            prefs.getString("lifecycle_diagnostics", "[]")
+        );
+
+        JSObject result = new JSObject();
+
+        result.put("logs", gpsLogs);
+        result.put("lifecycleLogs", lifecycleLogs);
+
+        result.put(
+            "savedSessionId",
+            prefs.getInt("session_id", 0)
+        );
+
+        result.put(
+            "serviceRunning",
+            FieldTrackingService.isServiceInstanceRunning()
+        );
+
+        result.put(
+            "processId",
+            android.os.Process.myPid()
+        );
+
+        call.resolve(result);
+
+    } catch (Exception error) {
+        call.reject("Unable to read GPS diagnostics", error);
+    }
+}
+
+
+@PluginMethod
+public void getTrackingRecoveryPermissionStatus(PluginCall call) {
+    boolean granted = true;
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        AlarmManager alarmManager =
+            (AlarmManager) getContext().getSystemService(
+                android.content.Context.ALARM_SERVICE
             );
 
-            String rawLogs = prefs.getString("gps_diagnostics", "[]");
-            org.json.JSONArray logs = new org.json.JSONArray(rawLogs);
-
-            JSObject result = new JSObject();
-            result.put("logs", logs);
-            call.resolve(result);
-
-        } catch (Exception error) {
-            call.reject("Unable to read GPS diagnostics", error);
-        }
+        granted = alarmManager != null
+            && alarmManager.canScheduleExactAlarms();
     }
+
+    JSObject result = new JSObject();
+    result.put("granted", granted);
+    call.resolve(result);
+}
+
+@PluginMethod
+public void openTrackingRecoverySettings(PluginCall call) {
+    try {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            call.resolve(new JSObject().put("opened", true));
+            return;
+        }
+
+        Intent intent = new Intent(
+            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            Uri.parse("package:" + getContext().getPackageName())
+        );
+
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+
+        call.resolve(new JSObject().put("opened", true));
+
+    } catch (Exception error) {
+        call.reject(
+            "Unable to open Alarms & reminders settings.",
+            error
+        );
+    }
+}
+
 }

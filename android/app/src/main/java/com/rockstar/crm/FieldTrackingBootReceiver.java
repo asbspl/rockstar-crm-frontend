@@ -7,9 +7,18 @@ import android.content.SharedPreferences;
 import android.os.Build;
 
 public class FieldTrackingBootReceiver extends BroadcastReceiver {
+     public static final String ACTION_RESTART_TRACKING =
+            "com.rockstar.crm.RESTART_FIELD_TRACKING";
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
+        if (intent == null) return;
+
+String action = intent.getAction();
+
+if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
+        && !ACTION_RESTART_TRACKING.equals(action)) {
+    return;
+}
         SharedPreferences prefs = context.getSharedPreferences("field_tracking", Context.MODE_PRIVATE);
         int sessionId = prefs.getInt("session_id", 0);
         String apiBaseUrl = prefs.getString("api_base_url", null);
@@ -42,4 +51,5 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             context.startService(serviceIntent);
         }
     }
+    
 }

@@ -22,6 +22,7 @@ import android.os.SystemClock;
 import android.webkit.CookieManager;
 import android.os.PowerManager;
 import android.app.Notification;
+import android.app.AlarmManager;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
@@ -133,6 +134,12 @@ private final Runnable locationWatchdog = new Runnable() {
                 now - lastAttempt >= LOCATION_RETRY_INTERVAL_MS;
 
             if ((callbackStale || registrationMissing) && retryAllowed) {
+recordLifecycleDiagnostic(
+    FieldTrackingService.this,
+    "WATCHDOG_RESTART_ATTEMPT",
+    "callbackStale=" + callbackStale
+        + ", registrationMissing=" + registrationMissing
+);
 
                 android.util.Log.w(
                     "FieldTracking",
@@ -172,9 +179,61 @@ private final Runnable locationWatchdog = new Runnable() {
 };
 
 
+public static void recordLifecycleDiagnostic(
+        Context context,
+        String event,
+        String details
+) {
+    try {
+        synchronized (FieldTrackingService.class) {
+            SharedPreferences prefs = context.getSharedPreferences(
+                PREFS_NAME,
+                Context.MODE_PRIVATE
+            );
+
+            JSONArray logs = new JSONArray(
+                prefs.getString("lifecycle_diagnostics", "[]")
+            );
+
+            JSONObject item = new JSONObject();
+            item.put("event", event);
+            item.put("details", details == null ? "" : details);
+            item.put("timestamp", System.currentTimeMillis());
+            item.put("process_id", android.os.Process.myPid());
+
+            logs.put(item);
+
+            JSONArray latest = new JSONArray();
+            int start = Math.max(0, logs.length() - 100);
+
+            for (int i = start; i < logs.length(); i++) {
+                latest.put(logs.get(i));
+            }
+
+            // commit() is intentional: save before a possible process kill.
+            prefs.edit()
+                .putString("lifecycle_diagnostics", latest.toString())
+                .commit();
+        }
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "Lifecycle diagnostic save failed.",
+            error
+        );
+    }
+}
+
+
+
     @Override
     public void onCreate() {
         super.onCreate();
+        recordLifecycleDiagnostic(
+    this,
+    "SERVICE_CREATED",
+    "Foreground tracking service created"
+);
         runningService = this;
         createNotificationChannel();
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
@@ -287,6 +346,13 @@ private void releaseTrackingWakeLock() {
             accessToken = prefs.getString("access_token", null);
             refreshToken = prefs.getString("refresh_token", null);
         }
+                recordLifecycleDiagnostic(
+            this,
+            "SERVICE_STARTED",
+            "sessionId=" + sessionId
+                + ", intentNull=" + (intent == null)
+                + ", startId=" + startId
+        );
         if (sessionId <= 0 ||
         apiBaseUrl == null || apiBaseUrl.trim().isEmpty() ||
         accessToken == null || accessToken.trim().isEmpty()) {
@@ -300,6 +366,8 @@ private void releaseTrackingWakeLock() {
                 lastAcceptedLocation = null;
             }
         }
+
+        cancelTrackingRecovery();
 
 startForeground(1001, buildNotification(false));
 acquireTrackingWakeLock();
@@ -745,6 +813,12 @@ private void registerLocationUpdates() {
     }
 
     locationUpdatesRegistered = gpsRegistered || networkRegistered;
+
+        recordLifecycleDiagnostic(
+        this,
+        "LOCATION_REGISTRATION",
+        "GPS=" + gpsRegistered + ", NETWORK=" + networkRegistered
+    );
 
     android.util.Log.i(
             "FieldTracking",
@@ -1356,20 +1430,134 @@ updateNotification(false);
         }
     }
 
-    @Override
-public void onTaskRemoved(Intent rootIntent) {
-    android.util.Log.w(
-        "FieldTracking",
-        "App removed from Recent Apps. Foreground tracking service should continue."
+
+private PendingIntent getTrackingRestartPendingIntent() {
+    Intent intent = new Intent(
+        this,
+        FieldTrackingBootReceiver.class
     );
 
-    // Do not stop the service here.
-    // Manifest stopWithTask=false allows the service to continue.
+    intent.setAction(
+        FieldTrackingBootReceiver.ACTION_RESTART_TRACKING
+    );
+
+    return PendingIntent.getBroadcast(
+        this,
+        2048,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+    );
+}
+
+private void scheduleTrackingRecovery() {
+    try {
+        AlarmManager alarmManager =
+            (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+
+        if (alarmManager == null) return;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && !alarmManager.canScheduleExactAlarms()) {
+
+            recordLifecycleDiagnostic(
+                this,
+                "RECOVERY_NOT_SCHEDULED",
+                "Exact alarm permission is not granted"
+            );
+
+            android.util.Log.e(
+                "FieldTracking",
+                "Cannot schedule exact tracking recovery: Alarms & reminders access missing."
+            );
+
+            return;
+        }
+
+        PendingIntent pendingIntent =
+            getTrackingRestartPendingIntent();
+
+        long triggerAt =
+            SystemClock.elapsedRealtime() + 10000L;
+
+        alarmManager.setExactAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            triggerAt,
+            pendingIntent
+        );
+
+        recordLifecycleDiagnostic(
+            this,
+            "RECOVERY_ALARM_SCHEDULED",
+            "Tracking recovery scheduled after 10 seconds"
+        );
+
+        android.util.Log.i(
+            "FieldTracking",
+            "Tracking recovery alarm scheduled."
+        );
+
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "Unable to schedule tracking recovery.",
+            error
+        );
+    }
+}
+
+private void cancelTrackingRecovery() {
+    try {
+        AlarmManager alarmManager =
+            (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+
+        PendingIntent pendingIntent =
+            getTrackingRestartPendingIntent();
+
+        if (alarmManager != null) {
+            alarmManager.cancel(pendingIntent);
+        }
+
+        pendingIntent.cancel();
+
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "Unable to cancel tracking recovery alarm.",
+            error
+        );
+    }
+}
+
+
+
+@Override
+public void onTaskRemoved(Intent rootIntent) {
+
+    recordLifecycleDiagnostic(
+        this,
+        "TASK_REMOVED",
+        "Recent Apps task removed; scheduling tracking recovery"
+    );
+
+    android.util.Log.w(
+        "FieldTracking",
+        "Recent Apps task removed. Scheduling tracking recovery."
+    );
+
+    scheduleTrackingRecovery();
+
     super.onTaskRemoved(rootIntent);
 }
 
+
     @Override
     public void onDestroy() {
+                recordLifecycleDiagnostic(
+            this,
+            "SERVICE_DESTROYED",
+            "manualStop=" + manualStopInProgress
+                + ", sessionId=" + sessionId
+        );
        if (!manualStopInProgress) {
     enqueueTrackingEvent(
         "SERVICE_STOPPED",
@@ -1406,6 +1594,10 @@ if (locationThread != null) {
 
 super.onDestroy();
     }
+
+    public static boolean isServiceInstanceRunning() {
+    return runningService != null;
+}
 
     @Override
     public IBinder onBind(Intent intent) {

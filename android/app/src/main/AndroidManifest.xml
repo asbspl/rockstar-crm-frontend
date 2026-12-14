@@ -39,14 +39,18 @@
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="location" />
+
         <receiver
-            android:name=".FieldTrackingBootReceiver"
-            android:enabled="true"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
+    android:name=".FieldTrackingBootReceiver"
+    android:enabled="true"
+    android:exported="false">
+
+    <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="com.rockstar.crm.RESTART_FIELD_TRACKING" />
+    </intent-filter>
+
+</receiver>
     </application>
 
     <!-- Permissions -->
@@ -63,4 +67,5 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 </manifest>
