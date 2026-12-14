@@ -21,6 +21,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.webkit.CookieManager;
 import android.os.PowerManager;
+import android.app.Notification;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
