@@ -113,7 +113,7 @@ const dispatchSequenceNo = order.dispatch_sequence_no;
           ["Client Name", order.client_name],
         ["Customer", order.customer_name],
         ["Site Name", row.site_name || order.customer_site_name],
-        ["Location", row.location_name || row.location],
+        ["Location", row.site_location_name || row.location],
     ];
 
     const rightDetails: [string, unknown][] = [

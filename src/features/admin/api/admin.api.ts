@@ -98,10 +98,19 @@ export interface AdminUser {
   name?: string | null;
   full_name?: string | null;
   email?: string | null;
+  employee_id?: number | string | null;
   status?: string | null;
   roles?: string[];
   permissions?: string[];
   account_status?: string;
+}
+
+export interface AdminEmployeeOption {
+  id: number | string;
+  employee_name: string;
+  employee_code: string | null;
+  status: string;
+  linked_user_id?: number | string | null;
 }
 
 export interface PermissionModule {
@@ -356,6 +365,23 @@ export async function getUsers(): Promise<AdminUser[]> {
   const payload = unwrapData<unknown>(response.data);
 
   return extractArray<AdminUser>(payload, ["users"]);
+}
+
+export async function getEmployeeOptions(): Promise<AdminEmployeeOption[]> {
+  const response = await api.get("/api/users/employee-options");
+  return extractArray<AdminEmployeeOption>(
+    unwrapData<unknown>(response.data),
+    [],
+  );
+}
+
+export async function updateUserEmployee(
+  userId: string | number,
+  employeeId: number | null,
+): Promise<void> {
+  await api.patch(`/api/users/${encodeURIComponent(String(userId))}`, {
+    employeeId,
+  });
 }
 
 /**

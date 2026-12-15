@@ -179,7 +179,7 @@ const emptyLine: OrderLine = {
     product_id: 0,
     product_name: "",
     unit: "Nos",
-    quantity: 1,
+    quantity: 0,
     rate_incl_gst: 0,
     discount: 0,
 };
@@ -192,11 +192,9 @@ function localDate(date: Date): string {
     ].join("-");
 }
 
-function emptyForm(): OrderForm {
-    const today = new Date();
-    const expected = new Date();
 
-    expected.setDate(expected.getDate() + 1);
+function emptyForm(): OrderForm {
+const today = new Date();
 
     return {
         company_id: 1,
@@ -207,7 +205,7 @@ function emptyForm(): OrderForm {
         site_id: null,
         location_id: null,
         proforma_date: localDate(today),
-        expected_shipping_date: localDate(expected),
+        expected_shipping_date: localDate(today),
         reference: "",
         comment: "Looking forward for your business.",
         items: [{ ...emptyLine }],
@@ -495,6 +493,7 @@ type SearchableDropdownProps = {
     onSearchChange?: (value: string) => void;
 };
 
+
 function SearchableDropdown({
     options,
     value,
@@ -502,18 +501,22 @@ function SearchableDropdown({
     disabled = false,
     required = false,
     onSelect,
+    onSearchChange,
 }: SearchableDropdownProps) {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
+    const [highlightedIndex, setHighlightedIndex] = useState(0);
+
 
     useEffect(() => {
         const timer = setTimeout(() => {
             setDebouncedSearch(search.trim().toLowerCase());
-        }, 300);
+            onSearchChange?.(search.trim());
+        }, 500);
 
         return () => clearTimeout(timer);
-    }, [search]);
+    }, [search, onSearchChange]);
 
     const filteredOptions = useMemo(() => {
         if (!debouncedSearch) {
@@ -534,19 +537,64 @@ function SearchableDropdown({
             <input
                 required={required}
                 disabled={disabled}
-                value={open ? search : value}
+                value={search || (open ? "" : value)}
                 placeholder={placeholder}
                 autoComplete="off"
                 onFocus={() => {
-                    setSearch("");
-                    setDebouncedSearch("");
                     setOpen(true);
                 }}
                 onChange={(event) => {
-                    const text = event.target.value;
-                    setSearch(text);
+                    setSearch(event.target.value);
+                    setHighlightedIndex(0);
                     setOpen(true);
+                }}
 
+                onKeyDown={(event) => {
+                    if (event.key === "ArrowDown") {
+                        event.preventDefault();
+
+                        if (!open) {
+                            setOpen(true);
+                            setHighlightedIndex(0);
+                            return;
+                        }
+
+                        setHighlightedIndex((previous) =>
+                            Math.min(previous + 1, filteredOptions.length - 1)
+                        );
+                    }
+
+                    if (event.key === "ArrowUp") {
+                        event.preventDefault();
+
+                        if (!open) {
+                            setOpen(true);
+                            setHighlightedIndex(Math.max(filteredOptions.length - 1, 0));
+                            return;
+                        }
+
+                        setHighlightedIndex((previous) =>
+                            Math.max(previous - 1, 0)
+                        );
+                    }
+
+                    if (event.key === "Enter" && open) {
+                        event.preventDefault();
+
+                        const selectedOption = filteredOptions[highlightedIndex];
+
+                        if (selectedOption) {
+                            onSelect(selectedOption);
+                            setSearch("");
+                            setDebouncedSearch("");
+                            setHighlightedIndex(0);
+                            setOpen(false);
+                        }
+                    }
+
+                    if (event.key === "Escape") {
+                        setOpen(false);
+                    }
                 }}
                 onBlur={() => {
                     setTimeout(() => setOpen(false), 150);
@@ -570,17 +618,19 @@ function SearchableDropdown({
                     }}
                 >
                     {filteredOptions.length > 0 ? (
-                        filteredOptions.map((option) => (
+                        filteredOptions.map((option, index) => (
                             <button
                                 key={option.id}
                                 type="button"
                                 onMouseDown={(event) =>
                                     event.preventDefault()
                                 }
+                                onMouseEnter={() => setHighlightedIndex(index)}
                                 onClick={() => {
                                     onSelect(option);
                                     setSearch("");
                                     setDebouncedSearch("");
+                                    setHighlightedIndex(0);
                                     setOpen(false);
                                 }}
                                 style={{
@@ -588,7 +638,8 @@ function SearchableDropdown({
                                     width: "100%",
                                     padding: "9px 12px",
                                     border: 0,
-                                    background: "#fff",
+                                    background:
+                                        highlightedIndex === index ? "#dbeafe" : "#fff",
                                     textAlign: "left",
                                     cursor: "pointer",
                                     fontSize: 13,
@@ -661,6 +712,7 @@ export default function OrderManagementPage() {
     const [limit, setLimit] = useState(10);
     const [statusFilter, setStatusFilter] = useState("All");
     const [dispatchFilter, setDispatchFilter] = useState("All");
+const [dateFilterDate, setDateFilterDate] = useState("");
 
     const [total, setTotal] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
@@ -681,48 +733,58 @@ export default function OrderManagementPage() {
     const [dispatchForm, setDispatchForm] =
         useState<DispatchForm>(emptyDispatch);
     const [dispatchSaving, setDispatchSaving] = useState(false);
+    const [showMobileFilters, setShowMobileFilters] = useState(false);
 
     useEffect(() => {
-    if (openActionId === null) return;
+        if (openActionId === null) return;
 
-    function handleOutsideClick(event: MouseEvent) {
-        const target = event.target as HTMLElement;
+        function handleOutsideClick(event: MouseEvent) {
+            const target = event.target as HTMLElement;
 
-        if (!target.closest(".order-actions-dropdown")) {
-            setOpenActionId(null);
+            if (!target.closest(".order-actions-dropdown")) {
+                setOpenActionId(null);
+            }
         }
+
+        document.addEventListener("mousedown", handleOutsideClick);
+
+        return () => {
+            document.removeEventListener("mousedown", handleOutsideClick);
+        };
+    }, [openActionId]);
+
+
+const loadOrders = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+        const result = await getOrders({
+            page,
+            limit,
+            search: search.trim(),
+            status: statusFilter,
+            dispatch: dispatchFilter,
+            activityDate: dateFilterDate || undefined,
+        });
+
+        setOrders(result.data);
+        setTotal(result.pagination.total);
+        setTotalPages(result.pagination.totalPages);
+    } catch (err) {
+        setError(errorMessage(err, "Unable to load orders."));
+    } finally {
+        setLoading(false);
     }
+}, [
+    page,
+    limit,
+    search,
+    statusFilter,
+    dispatchFilter,
+    dateFilterDate,
+]);
 
-    document.addEventListener("mousedown", handleOutsideClick);
-
-    return () => {
-        document.removeEventListener("mousedown", handleOutsideClick);
-    };
-}, [openActionId]);
-
-    const loadOrders = useCallback(async () => {
-        setLoading(true);
-        setError("");
-
-        try {
-            const result = await getOrders({
-                page,
-                limit,
-                search: search.trim(),
-                status: statusFilter,
-                dispatch: dispatchFilter,
-            });
-
-            setOrders(result.data);
-            console.log("ORDER API RESPONSE:", result.data);
-            setTotal(result.pagination.total);
-            setTotalPages(result.pagination.totalPages);
-        } catch (err) {
-            setError(errorMessage(err, "Unable to load orders."));
-        } finally {
-            setLoading(false);
-        }
-    }, [page, limit, search, statusFilter, dispatchFilter]);
 
     type EmployeeOption = {
         id: number;
@@ -2070,8 +2132,12 @@ export default function OrderManagementPage() {
         total
     );
 
-    const toolbar = mode === null ? (
-        <>
+
+
+const toolbar = mode === null ? (
+    <div className="order-toolbar-layout">
+
+        <div className="order-toolbar-top-row">
             <label className="management-page__toolbar-group">
                 <span>Show</span>
 
@@ -2093,56 +2159,100 @@ export default function OrderManagementPage() {
                 <span>entries</span>
             </label>
 
-            <div className="management-toolbar-right">
-                <select
-                    aria-label="Filter order status"
-                    value={statusFilter}
+            <button
+                type="button"
+                className="mobile-filter-toggle"
+                onClick={() =>
+                    setShowMobileFilters((prev) => !prev)
+                }
+                aria-label="Toggle filters"
+                aria-expanded={showMobileFilters}
+            >
+                <i className="bi bi-sliders"></i>
+            </button>
+        </div>
+
+        <div
+    className={`management-toolbar-controls ${
+        showMobileFilters ? "show-mobile-filters" : ""
+    }`}
+>
+            <select
+                aria-label="Filter order status"
+                value={statusFilter}
+                onChange={(event) => {
+                    setStatusFilter(event.target.value);
+                    setPage(1);
+                }}
+            >
+                <option value="All">All Statuses</option>
+                {ORDER_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                        {status}
+                    </option>
+                ))}
+            </select>
+
+            <select
+                aria-label="Filter dispatch status"
+                value={dispatchFilter}
+                onChange={(event) => {
+                    setDispatchFilter(event.target.value);
+                    setPage(1);
+                }}
+            >
+                <option value="All">All Dispatch Statuses</option>
+                {DISPATCH_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                        {status}
+                    </option>
+                ))}
+            </select>
+
+            <label className="management-page__toolbar-group order-date-control">
+                <input
+                    type="date"
+                    value={dateFilterDate}
                     onChange={(event) => {
-                        setStatusFilter(event.target.value);
+                        setDateFilterDate(event.target.value);
                         setPage(1);
                     }}
-                >
-                    <option value="All">All Statuses</option>
+                />
+            </label>
 
-                    {ORDER_STATUSES.map((status) => (
-                        <option key={status} value={status}>
-                            {status}
-                        </option>
-                    ))}
-                </select>
-
-                <select
-                    aria-label="Filter dispatch status"
-                    value={dispatchFilter}
-                    onChange={(event) => {
-                        setDispatchFilter(event.target.value);
-                        setPage(1);
-                    }}
-                >
-                    <option value="All">All Dispatch Statuses</option>
-
-                    {DISPATCH_STATUSES.map((status) => (
-                        <option key={status} value={status}>
-                            {status}
-                        </option>
-                    ))}
-                </select>
-
-                <label>
-                    Search:{" "}
-                    <input
-                        type="search"
-                        value={search}
-                        placeholder="Search orders..."
-                        onChange={(event) => {
-                            setSearch(event.target.value);
+            {dateFilterDate && (
+                <>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setDateFilterDate("");
                             setPage(1);
                         }}
-                    />
-                </label>
-            </div>
-        </>
-    ) : null;
+                    >
+                        Clear Date
+                    </button>
+
+                    <span>Orders: {total}</span>
+                </>
+            )}
+
+            <label className="order-search-control">
+              
+                <input
+                    type="search"
+                    value={search}
+                    placeholder="Search orders..."
+                    onChange={(event) => {
+                        setSearch(event.target.value);
+                        setPage(1);
+                    }}
+                />
+            </label>
+        </div>
+    </div>
+) : null;
+
+
 
     const pagination = mode === null ? (
         <div className="order-pagination">
@@ -2254,7 +2364,7 @@ export default function OrderManagementPage() {
                             <tr>
                                 <th>PINO</th>
                                 <th>DCSNO</th>
-                                <th>Company</th>
+                                {/* <th>Company</th> */}
                                 <th>Client</th>
                                 <th>Customer</th>
                                 <th>Customer Site Name</th>
@@ -2269,13 +2379,13 @@ export default function OrderManagementPage() {
                         <tbody>
                             {loading ? (
                                 <tr>
-                                    <td colSpan={11} className="order-empty">
+                                    <td colSpan={10} className="order-empty">
                                         Loading orders...
                                     </td>
                                 </tr>
                             ) : orders.length === 0 ? (
                                 <tr>
-                                    <td colSpan={11} className="order-empty">
+                                    <td colSpan={10} className="order-empty">
                                         No orders found.
                                     </td>
                                 </tr>
@@ -2285,9 +2395,9 @@ export default function OrderManagementPage() {
                                         <td className="table-no-wrap">{order.pino || "—"}</td>
                                         <td className="table-no-wrap">{order.dispatch_sequence_no || "—"}</td>
 
-                                        <td>
+                                        {/* <td>
                                             {companies[0]?.company_name || "A S Building Solutions Pvt Ltd"}
-                                        </td>
+                                        </td> */}
                                         <td>
                                             {displayName(
                                                 order.client_name,
@@ -2337,128 +2447,126 @@ export default function OrderManagementPage() {
 
                                         <td>
 
-                                       <td className="order-actions-cell">
-    <div
-    className="order-actions-dropdown"
-    ref={actionDropdownRef}
->
-        <button
-            type="button"
-            className={`order-actions-menu-summary ${
-                openActionId === order.id ? "active" : ""
-            }`}
-            onClick={() =>
-                setOpenActionId((previous) =>
-                    previous === order.id ? null : order.id
-                )
-            }
-        >
-            <i className="bi bi-three-dots-vertical" />
-            Actions
-            <i
-                className={`bi ${
-                    openActionId === order.id
-                        ? "bi-chevron-up"
-                        : "bi-chevron-down"
-                }`}
-            />
-        </button>
+                                            <td className="order-actions-cell">
+                                                <div
+                                                    className="order-actions-dropdown"
+                                                    ref={actionDropdownRef}
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        className={`order-actions-menu-summary ${openActionId === order.id ? "active" : ""
+                                                            }`}
+                                                        onClick={() =>
+                                                            setOpenActionId((previous) =>
+                                                                previous === order.id ? null : order.id
+                                                            )
+                                                        }
+                                                    >
+                                                        <i className="bi bi-three-dots-vertical" />
+                                                        Actions
+                                                        <i
+                                                            className={`bi ${openActionId === order.id
+                                                                    ? "bi-chevron-up"
+                                                                    : "bi-chevron-down"
+                                                                }`}
+                                                        />
+                                                    </button>
 
-        {openActionId === order.id && (
-            <div className="order-actions-dropdown-menu">
+                                                    {openActionId === order.id && (
+                                                        <div className="order-actions-dropdown-menu">
 
-                <button
-                    type="button"
-                    onClick={() => {
-                        setOpenActionId(null);
-                        void printDocument(order, "PI");
-                    }}
-                >
-                    <i className="bi bi-printer-fill" />
-                    Print PI
-                </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setOpenActionId(null);
+                                                                    void printDocument(order, "DC");
+                                                                }}
+                                                            >
+                                                                <i className="bi bi-file-earmark-pdf-fill" />
+                                                                Print DC
+                                                            </button>
 
-                {canUpdateOrder && (
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setOpenActionId(null);
-                            void emailDocument(order, "PI");
-                        }}
-                    >
-                        <i className="bi bi-envelope-fill" />
-                        Email PI
-                    </button>
-                )}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setOpenActionId(null);
+                                                                    void printDocument(order, "PI");
+                                                                }}
+                                                            >
+                                                                <i className="bi bi-printer-fill" />
+                                                                Print PI
+                                                            </button>
 
-                <button
-                    type="button"
-                    onClick={() => {
-                        setOpenActionId(null);
-                        void previewDocument(order, "PI");
-                    }}
-                >
-                    <i className="bi bi-eye-fill" />
-                    Preview PI
-                </button>
+                                                            {canUpdateOrder && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setOpenActionId(null);
+                                                                        void emailDocument(order, "PI");
+                                                                    }}
+                                                                >
+                                                                    <i className="bi bi-envelope-fill" />
+                                                                    Email PI
+                                                                </button>
+                                                            )}
 
-                {canUpdateOrder && (
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setOpenActionId(null);
-                            void emailDocument(order, "DC");
-                        }}
-                    >
-                        <i className="bi bi-envelope-at-fill" />
-                        Delivery Challan Email
-                    </button>
-                )}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setOpenActionId(null);
+                                                                    void previewDocument(order, "PI");
+                                                                }}
+                                                            >
+                                                                <i className="bi bi-eye-fill" />
+                                                                Preview PI
+                                                            </button>
 
-                <button
-                    type="button"
-                    onClick={() => {
-                        setOpenActionId(null);
-                        void printDocument(order, "DC");
-                    }}
-                >
-                    <i className="bi bi-file-earmark-pdf-fill" />
-                    Print DC
-                </button>
+                                                            {canUpdateOrder && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setOpenActionId(null);
+                                                                        void emailDocument(order, "DC");
+                                                                    }}
+                                                                >
+                                                                    <i className="bi bi-envelope-at-fill" />
+                                                                    Delivery Challan Email
+                                                                </button>
+                                                            )}
 
-                {canUpdateOrder && (
-                    <button
-                        type="button"
-                        disabled={order.status === "Cancelled"}
-                        onClick={() => {
-                            setOpenActionId(null);
-                            void editOrder(order);
-                        }}
-                    >
-                        <i className="bi bi-pencil-square" />
-                        Edit Order
-                    </button>
-                )}
+                                                            {canUpdateOrder && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={order.status === "Cancelled"}
+                                                                    onClick={() => {
+                                                                        setOpenActionId(null);
+                                                                        void editOrder(order);
+                                                                    }}
+                                                                >
+                                                                    <i className="bi bi-pencil-square" />
+                                                                    Edit Order
+                                                                </button>
+                                                            )}
 
-                {canDeleteOrder && (
-                    <button
-                        type="button"
-                        className="order-actions-delete"
-                        disabled={["Submitted", "Approved"].includes(order.status)}
-                        onClick={() => {
-                            setOpenActionId(null);
-                            setOrderToDelete(order);
-                        }}
-                    >
-                        <i className="bi bi-trash-fill" />
-                        Delete Order
-                    </button>
-                )}
+                                                            {canDeleteOrder && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="order-actions-delete"
+                                                                    disabled={["Submitted", "Approved"].includes(order.status)}
+                                                                    onClick={() => {
+                                                                        setOpenActionId(null);
+                                                                        setOrderToDelete(order);
+                                                                    }}
+                                                                >
+                                                                    <i className="bi bi-trash-fill" />
+                                                                    Delete Order
+                                                                </button>
+                                                            )}
 
-            </div>
-        )}
-    </div>
-</td>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </td>
                                         </td>
 
 
@@ -2719,13 +2827,17 @@ export default function OrderManagementPage() {
                                             reference: option.name,
                                         }));
                                     }}
-                                    onSearchChange={(value) => {
-                                        setForm((previous) => ({
-                                            ...previous,
-                                            sales_person_id: null,
-                                            reference: value,
-                                        }));
-                                    }}
+   onSearchChange={(value) => {
+    if (!value.trim()) {
+        return;
+    }
+
+    setForm((previous) => ({
+        ...previous,
+        sales_person_id: null,
+        reference: value,
+    }));
+}}
                                 />
                             </label>
 
@@ -2973,30 +3085,30 @@ export default function OrderManagementPage() {
                                                 />
                                             </td>
 
-                                            <td>
-                                                <input
-                                                    required
-                                                    aria-label={`Quantity for order item ${index}`}
-                                                    type="number"
-                                                    min="1"
-                                                    step="1"
-                                                    placeholder="Enter Quantity"
-                                                    value={item.quantity === 0 ? "" : item.quantity}
-                                                    onChange={(event) => {
-                                                        const value = event.target.value;
+<td>
+    <input
+        required
+        aria-label={`Quantity for order item ${index}`}
+        type="number"
+        min="1"
+        step="1"
+        placeholder="Enter Quantity"
+        value={item.quantity === 0 ? "" : item.quantity}
+onChange={(event) => {
+    const value = event.target.value;
 
-                                                        if (value === "") {
-                                                            updateLine(index, "quantity", "");
-                                                            return;
-                                                        }
+    if (value === "") {
+        updateLine(index, "quantity", "");
+        return;
+    }
 
-                                                        if (/^\d+$/.test(value)) {
-                                                            updateLine(index, "quantity", value);
-                                                        }
-                                                    }}
-                                                    onWheel={(event) => event.currentTarget.blur()}
-                                                />
-                                            </td>
+    if (/^\d+$/.test(value)) {
+        updateLine(index, "quantity", value);
+    }
+}}
+        onWheel={(event) => event.currentTarget.blur()}
+    />
+</td>
 
                                             <td>
                                                 <input

@@ -1,5 +1,7 @@
 import api from "../../../api/client";
 import { storageService } from "../../../services/storage.service";
+import { authTokenStorage } from "../../../services/auth-token-storage.service";
+import { refreshAuthOnce } from "../../../services/auth-refresh-lock.service";
 import type {
   AuthApiResponse,
   AuthSession,
@@ -8,8 +10,7 @@ import type {
 } from "../types/auth.types";
 
 const ACCESS_TOKEN_KEY = "rockstar_access_token";
-const REFRESH_TOKEN_KEY = "rockstar_refresh_token";
-let refreshRequest: Promise<AuthSession> | null = null;
+
 
 function extractData<T>(response: { data?: unknown }): T {
   const payload = response.data;
@@ -127,20 +128,15 @@ export function clearAccessToken(): void {
 }
 
 export function setRefreshToken(token: string | null): void {
-  if (!token) {
-    storageService.removeSession(REFRESH_TOKEN_KEY);
-    return;
-  }
-
-  storageService.setSession(REFRESH_TOKEN_KEY, token);
+  void authTokenStorage.setRefreshToken(token);
 }
 
 export function getRefreshToken(): string | null {
-  return storageService.getSession(REFRESH_TOKEN_KEY);
+  return authTokenStorage.getRefreshToken();
 }
 
 export function clearRefreshToken(): void {
-  storageService.removeSession(REFRESH_TOKEN_KEY);
+  void authTokenStorage.setRefreshToken(null);
 }
 
 export async function registerUser(payload: FormData): Promise<{ reference?: string; status?: string; message?: string }> {
@@ -168,10 +164,11 @@ export async function loginWithEmail(email: string, password: string): Promise<A
   if (typeof accessToken !== "string" || !accessToken.trim()) {
     throw new Error("Login response did not include a valid access token.");
   }
+setAccessToken(accessToken);
 
-  setAccessToken(accessToken);
-  setRefreshToken(session.refreshToken ?? null);
-
+await authTokenStorage.setRefreshToken(
+  session.refreshToken ?? null,
+);
   return { ...session, token: accessToken, accessToken };
 }
 
@@ -215,20 +212,37 @@ async function requestRefreshSession(): Promise<AuthSession> {
     throw new Error("Refresh response did not include a valid access token.");
   }
 
-  setAccessToken(accessToken);
-  setRefreshToken(session.refreshToken ?? refreshToken);
+setAccessToken(accessToken);
+const newRefreshToken = session.refreshToken ?? refreshToken;
+
+await authTokenStorage.setRefreshToken(newRefreshToken);
+
+await authTokenStorage.syncNativeAuthTokens(
+  accessToken,
+  newRefreshToken,
+);
 
   return { ...session, token: accessToken, accessToken };
 }
-
 export function refreshSession(): Promise<AuthSession> {
-  if (!refreshRequest) {
-    refreshRequest = requestRefreshSession().finally(() => {
-      refreshRequest = null;
-    });
-  }
+  return refreshAuthOnce(async () => {
+    const session = await requestRefreshSession();
 
-  return refreshRequest;
+    const accessToken = session.accessToken ?? session.token;
+
+    if (!accessToken) {
+      throw new Error("Refresh response did not include an access token.");
+    }
+
+    return {
+      accessToken,
+      refreshToken: session.refreshToken ?? getRefreshToken(),
+    };
+  }).then(({ accessToken, refreshToken }) => ({
+    accessToken,
+    token: accessToken,
+    refreshToken: refreshToken ?? undefined,
+  }));
 }
 
 export async function logoutSession(): Promise<void> {

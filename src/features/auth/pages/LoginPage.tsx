@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 
 import { appConfig } from "../../../config/app.config";
 import { useAuthContext } from "../../../contexts/useAuthContext";
@@ -10,7 +10,7 @@ function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const { login, isLoading } = useAuthContext();
+  const { login, isLoading, isAuthenticated } = useAuthContext();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -34,6 +34,10 @@ function LoginPage() {
     !requestedPath.startsWith("/register")
       ? requestedPath
       : "/dashboard";
+      
+  if (!isLoading && isAuthenticated) {
+    return <Navigate to="/dashboard" replace />;
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
