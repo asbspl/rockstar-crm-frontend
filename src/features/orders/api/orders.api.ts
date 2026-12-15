@@ -217,6 +217,7 @@ export async function getOrders(params: {
     search?: string;
     status?: string;
     dispatch?: string;
+    activityDate?: string;
 }): Promise<OrderListResult> {
     try {
         const response = await apiClient.get("api/orders", { params });

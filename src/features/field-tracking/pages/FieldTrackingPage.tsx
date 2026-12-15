@@ -2489,28 +2489,35 @@ const hasRoadGeometry = hasMatchedGeometry || hasRecoveredGeometry;
           route.session_id === segment.session_id
       );
 
-      const matchedPositions = matched &&
+
+      // Join all matched route segments into one continuous map path.
+      // The gap between consecutive segments is shown as a direct line.
+      const matchedPositions =
+        matched &&
         Number(matched.matched_point_count) >= 2 &&
         ["matched", "partial_match"].includes(matched.match_status)
-        ? matched.segments.filter(
-            (positions) =>
-              Array.isArray(positions) &&
-              positions.length >= 2 &&
-              positions.every(
-                (position) =>
-                  Array.isArray(position) &&
-                  Number.isFinite(position[0]) &&
-                  Number.isFinite(position[1])
-              )
-          )
-        : [];
+          ? [
+              matched.segments
+                .filter(
+                  (positions) =>
+                    Array.isArray(positions) &&
+                    positions.length >= 2 &&
+                    positions.every(
+                      (position) =>
+                        Array.isArray(position) &&
+                        Number.isFinite(position[0]) &&
+                        Number.isFinite(position[1])
+                    )
+                )
+                .flat(),
+            ]
+          : [];
 
-      const recoveredPositions = matched?.recoveredSegments || [];
-
-      return [
-        ...matchedPositions.map((positions, index) => (
+      return matchedPositions
+        .filter((positions) => positions.length >= 2)
+        .map((positions, index) => (
           <PolylineF
-            key={`${sessionKey}-matched-${index}`}
+            key={`${sessionKey}-continuous-${index}`}
             path={positions.map((position) => ({
               lat: Number(position[0]),
               lng: Number(position[1]),
@@ -2522,36 +2529,8 @@ const hasRoadGeometry = hasMatchedGeometry || hasRecoveredGeometry;
               geodesic: true,
             }}
           />
-        )),
-
-        ...recoveredPositions
-          .filter((positions) =>
-            Array.isArray(positions) &&
-            positions.length >= 2 &&
-            positions.every(
-              (position) =>
-                Array.isArray(position) &&
-                Number.isFinite(position[0]) &&
-                Number.isFinite(position[1])
-            )
-          )
-          .map((positions, index) => (
-            <PolylineF
-              key={`${sessionKey}-recovered-${index}`}
-              path={positions.map((position) => ({
-                lat: Number(position[0]),
-                lng: Number(position[1]),
-              }))}
-              options={{
-  strokeColor: getEmployeeColor(segment.employee_id),
-  strokeOpacity: 1,
-  strokeWeight: 5,
-  geodesic: false,
-}}
-            />
-          )),
-      ];
-    })}
+        ));
+      })}
 
     {dailyStops.map((stop) => {
       if (

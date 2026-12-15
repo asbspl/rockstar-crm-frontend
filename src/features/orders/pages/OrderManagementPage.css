@@ -791,3 +791,640 @@ font-size: 13px;
 .order-actions-dropdown-menu .order-actions-delete:hover:not(:disabled) {
     background: #fef2f2;
 }
+
+
+
+/* =========================================
+   ORDER MANAGEMENT - DARK NAVY TOOLBAR
+========================================= */
+
+.management-toolbar-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+    width: 100%;
+    color: #dce7f7;
+}
+
+/* Common controls */
+.management-toolbar-right select,
+.management-toolbar-right input,
+.management-toolbar-right button {
+    height: 42px;
+    box-sizing: border-box;
+    border-radius: 9px;
+    font-family: inherit;
+    font-size: 14px;
+    transition: all 0.2s ease;
+}
+
+/* Dropdowns */
+.management-toolbar-right select {
+    min-width: 150px;
+    padding: 0 34px 0 13px;
+    color: #e5edf9;
+    background-color: #192944;
+    border: 1px solid #344866;
+    cursor: pointer;
+    outline: none;
+}
+
+.management-toolbar-right select option {
+    background: #192944;
+    color: #e5edf9;
+}
+
+/* Date label */
+.management-toolbar-right .management-page__toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0;
+    color: #c3d2e8;
+    font-size: 14px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+/* Date input */
+.management-toolbar-right input[type="date"] {
+    min-width: 175px;
+    padding: 0 11px;
+    color: #edf4ff;
+    color-scheme: dark;
+    background-color: #192944;
+    border: 1px solid #344866;
+    outline: none;
+    cursor: pointer;
+}
+
+/* Search */
+.management-toolbar-right input[type="search"] {
+    width: 250px;
+    padding: 0 13px;
+    color: #edf4ff;
+    background-color: #192944;
+    border: 1px solid #344866;
+    outline: none;
+}
+
+.management-toolbar-right input::placeholder {
+    color: #8fa3c0;
+    opacity: 1;
+}
+
+/* Focus */
+.management-toolbar-right select:focus,
+.management-toolbar-right input:focus {
+    border-color: #6095ed;
+    box-shadow: 0 0 0 3px rgba(72, 133, 226, 0.16);
+}
+
+/* Hover */
+.management-toolbar-right select:hover,
+.management-toolbar-right input:hover {
+    border-color: #58749b;
+}
+
+/* Clear Date */
+.management-toolbar-right button {
+    padding: 0 15px;
+    color: #dceaff;
+    background: #263f63;
+    border: 1px solid #45658f;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.management-toolbar-right button:hover {
+    background: #345783;
+    border-color: #638bc0;
+}
+
+.management-toolbar-right button:active {
+    transform: scale(0.97);
+}
+
+/* Matching Orders */
+.management-toolbar-right > span {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 38px;
+    padding: 0 12px;
+    color: #c9e0ff;
+    background: #1d3557;
+    border: 1px solid #365982;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* =========================================
+   TABLET
+========================================= */
+
+@media (max-width: 1024px) {
+    .management-toolbar-right {
+        justify-content: flex-start;
+        gap: 9px;
+    }
+
+    .management-toolbar-right select {
+        min-width: 140px;
+    }
+
+    .management-toolbar-right input[type="search"] {
+        width: 210px;
+    }
+}
+
+/* =========================================
+   MOBILE
+========================================= */
+
+@media (max-width: 768px) {
+    .management-toolbar-right {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        align-items: end;
+    }
+
+    .management-toolbar-right select {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .management-toolbar-right .management-page__toolbar-group {
+        min-width: 0;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+    }
+
+    .management-toolbar-right input[type="date"],
+    .management-toolbar-right input[type="search"] {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .management-toolbar-right label:last-child {
+        min-width: 0;
+        grid-column: 1 / -1;
+    }
+
+    .management-toolbar-right button,
+    .management-toolbar-right > span {
+        width: 100%;
+        min-width: 0;
+    }
+}
+
+/* =========================================
+   SMALL MOBILE
+========================================= */
+
+@media (max-width: 420px) {
+    .management-toolbar-right {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+
+    .management-toolbar-right label:last-child {
+        grid-column: auto;
+    }
+
+    .management-toolbar-right select,
+    .management-toolbar-right input[type="date"],
+    .management-toolbar-right input[type="search"],
+    .management-toolbar-right button {
+        height: 42px;
+        width: 100%;
+    }
+}
+
+
+
+/* Desktop: Filter icon hidden */
+.mobile-filter-toggle {
+    display: none;
+}
+
+.management-toolbar-controls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+/* Mobile filter toggle */
+@media (max-width: 768px) {
+    .management-toolbar-right {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        width: 100%;
+    }
+
+    .mobile-filter-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 42px;
+        padding: 0;
+        color: #e5efff;
+        background: #192944;
+        border: 1px solid #45658f;
+        border-radius: 9px;
+        font-size: 19px;
+        cursor: pointer;
+    }
+
+    .mobile-filter-toggle:hover {
+        background: #263f63;
+        border-color: #638bc0;
+    }
+
+    .management-toolbar-controls {
+        display: none;
+        width: 100%;
+        margin-top: 12px;
+    }
+
+    .management-toolbar-controls.show-mobile-filters {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+
+    .management-toolbar-controls > * {
+        min-width: 0;
+    }
+
+    .management-toolbar-controls label:last-child {
+        grid-column: 1 / -1;
+    }
+
+    .management-toolbar-controls input,
+    .management-toolbar-controls select {
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 420px) {
+    .management-toolbar-controls.show-mobile-filters {
+        grid-template-columns: 1fr;
+    }
+
+    .management-toolbar-controls label:last-child {
+        grid-column: auto;
+    }
+}
+
+/* =========================================
+   ORDER TOOLBAR MOBILE LAYOUT
+========================================= */
+
+.order-toolbar-layout {
+    width: 100%;
+}
+
+.order-toolbar-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.mobile-filter-toggle {
+    display: none;
+}
+
+.management-toolbar-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+/* Mobile layout */
+@media (max-width: 768px) {
+
+    .order-toolbar-layout {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        gap: 12px;
+    }
+
+    /* Show entries + filter icon same row */
+    .order-toolbar-top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+    }
+
+    .order-toolbar-top-row > label {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 0;
+    }
+
+    .mobile-filter-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 42px;
+        height: 42px;
+        flex-shrink: 0;
+        color: #e5efff;
+        background: #192944;
+        border: 1px solid #45658f;
+        border-radius: 9px;
+        font-size: 19px;
+        cursor: pointer;
+    }
+
+    /* Closed state */
+    .management-toolbar-controls {
+        display: none !important;
+    }
+
+    /* Open state */
+    .management-toolbar-controls.show-mobile-filters {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 11px;
+        width: 100%;
+        padding: 12px;
+        box-sizing: border-box;
+        background: #14243d;
+        border: 1px solid #2d4262;
+        border-radius: 11px;
+    }
+
+    /* First two dropdowns side by side */
+    .management-toolbar-controls > select {
+        width: 100%;
+        min-width: 0;
+        height: 42px;
+        box-sizing: border-box;
+    }
+
+    /* Date full width */
+    .management-toolbar-controls .order-date-control {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        width: 100%;
+        margin: 0;
+    }
+
+    .management-toolbar-controls .order-date-control input {
+        width: 100%;
+        min-width: 0;
+        height: 42px;
+        box-sizing: border-box;
+    }
+
+    /* Search full width */
+    .management-toolbar-controls .order-search-control {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        width: 100%;
+        color: #c3d2e8;
+        font-size: 13px;
+    }
+
+    .management-toolbar-controls .order-search-control input {
+        width: 100%;
+        min-width: 0;
+        height: 42px;
+        box-sizing: border-box;
+    }
+
+    /* Clear Date and Matching Orders */
+    .management-toolbar-controls > button,
+    .management-toolbar-controls > span {
+        width: 100%;
+        min-width: 0;
+        justify-content: center;
+        box-sizing: border-box;
+    }
+}
+@media (max-width: 768px) {
+
+    .management-toolbar-controls .order-search-control {
+        grid-column: 1 / -1 !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        display: flex !important;
+        flex-direction: column !important;
+        box-sizing: border-box !important;
+    }
+
+    .management-toolbar-controls .order-search-control input[type="search"] {
+        display: block !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+        height: 44px;
+    }
+}
+
+/* =========================================
+   DESKTOP / LAPTOP TOOLBAR FIX
+   MOBILE CSS UNCHANGED
+========================================= */
+
+@media (min-width: 769px) {
+
+    /* Main toolbar in one horizontal row */
+    .order-toolbar-layout {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px 20px;
+        width: 100%;
+    }
+
+    /* Show entries section */
+    .order-toolbar-top-row {
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        flex: 0 0 auto;
+        width: auto;
+        gap: 8px;
+    }
+
+    .order-toolbar-top-row > label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        white-space: nowrap;
+    }
+
+    /* Filter icon only for mobile */
+    .order-toolbar-top-row .mobile-filter-toggle {
+        display: none !important;
+    }
+
+    /* All desktop filters */
+    .management-toolbar-controls {
+        display: flex !important;
+        flex: 1 1 650px;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 9px;
+        width: auto;
+        min-width: 0;
+        margin: 0;
+    }
+
+    /* Status dropdowns */
+    .management-toolbar-controls > select {
+        height: 42px;
+        min-width: 145px;
+        max-width: 220px;
+        padding: 0 30px 0 12px;
+        color: #e5edf9;
+        background: #192944;
+        border: 1px solid #344866;
+        border-radius: 9px;
+        font-size: 13px;
+        outline: none;
+    }
+
+    /* Date label */
+    .management-toolbar-controls .order-date-control {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        color: #c3d2e8;
+        font-size: 14px;
+        white-space: nowrap;
+    }
+
+    /* Date input */
+    .management-toolbar-controls .order-date-control input {
+        width: 155px;
+        min-width: 145px;
+        height: 42px;
+        padding: 0 10px;
+        color: #edf4ff;
+        color-scheme: dark;
+        background: #192944;
+        border: 1px solid #344866;
+        border-radius: 9px;
+        box-sizing: border-box;
+    }
+
+    /* Clear Date */
+    .management-toolbar-controls > button {
+        height: 42px;
+        padding: 0 13px;
+        color: #dceaff;
+        background: #263f63;
+        border: 1px solid #45658f;
+        border-radius: 9px;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+    }
+
+    .management-toolbar-controls > button:hover {
+        background: #345783;
+        border-color: #638bc0;
+    }
+
+    /* Matching Orders */
+    .management-toolbar-controls > span {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 38px;
+        padding: 0 10px;
+        color: #c9e0ff;
+        background: #1d3557;
+        border: 1px solid #365982;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    /* Search */
+    .management-toolbar-controls .order-search-control {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 0;
+        color: #c3d2e8;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    .management-toolbar-controls .order-search-control input[type="search"] {
+        width: 190px;
+        min-width: 150px;
+        height: 42px;
+        padding: 0 12px;
+        color: #edf4ff;
+        background: #192944;
+        border: 1px solid #344866;
+        border-radius: 9px;
+        box-sizing: border-box;
+    }
+
+    /* Common focus */
+    .management-toolbar-controls select:focus,
+    .management-toolbar-controls input:focus {
+        border-color: #6095ed;
+        box-shadow: 0 0 0 3px rgba(72, 133, 226, 0.16);
+        outline: none;
+    }
+}
+
+/* Medium laptop */
+@media (min-width: 769px) and (max-width: 1100px) {
+
+    .order-toolbar-layout {
+        gap: 12px;
+    }
+
+    .management-toolbar-controls {
+        justify-content: flex-start;
+        gap: 8px;
+    }
+
+    .management-toolbar-controls .order-search-control {
+        flex: 1 1 100%;
+    }
+
+    .management-toolbar-controls .order-search-control input[type="search"] {
+        flex: 1;
+        width: auto;
+    }
+}
