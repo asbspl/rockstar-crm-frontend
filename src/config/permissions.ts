@@ -9,6 +9,7 @@ const routeModules: Record<string, string> = {
   "/settings/employees": "employees",
   "/settings/drivers": "drivers",
   "/settings/contractors": "contractors",
+  "/tasks": "tasks",
   "/customers/locations": "settings",
   "/customers/clients": "clients",
   "/customers/customers": "customers",
@@ -53,6 +54,30 @@ export function getRouteReadPermissions(pathname: string): Permission[] {
   }
   if (path === "/admin/access" || path.startsWith("/admin/access/")) {
     return ["users.read", "permissions.read"];
+  }
+    // Task Management permissions
+  if (path === "/tasks/team" || path.startsWith("/tasks/team/")) {
+    return ["tasks.team.read"];
+  }
+
+  if (path === "/tasks/lists" || path.startsWith("/tasks/lists/")) {
+    return ["tasks.lists.read"];
+  }
+
+  if (path === "/tasks/notifications" || path.startsWith("/tasks/notifications/")) {
+    return ["tasks.notifications.read"];
+  }
+
+  if (path === "/tasks/reports" || path.startsWith("/tasks/reports/")) {
+    return ["tasks.reports.read"];
+  }
+
+  if (path === "/tasks/calendar" || path.startsWith("/tasks/calendar/")) {
+    return ["tasks.read"];
+  }
+
+  if (path === "/tasks" || path.startsWith("/tasks/")) {
+    return ["tasks.read"];
   }
   const permission = getModulePermission(path, "read");
   return permission ? [permission] : [];

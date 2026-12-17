@@ -31,7 +31,14 @@ import UserActivityPage from "../features/admin/pages/UserActivityPage";
 import CrmBlueprintPage from "../features/blueprint/pages/CrmBlueprintPage";
 import FieldTrackingPage from "../features/field-tracking/pages/FieldTrackingPage";
 import { getRouteReadPermissions } from "../config/permissions";
-
+import MyTasksPage from "../features/tasks/pages/MyTasksPage";
+import TeamTasksPage from "../features/tasks/pages/TeamTasksPage";
+import MyListsPage from "../features/tasks/pages/MyListsPage";
+import TaskCalendarPage from "../features/tasks/pages/TaskCalendarPage";
+import TaskNotificationsPage from "../features/tasks/pages/TaskNotificationsPage";
+import TaskReportsPage from "../features/tasks/pages/TaskReportsPage";
+import CreateTaskPage from "../features/tasks/components/CreateTaskPage";
+import TaskDetailsPage from "../features/tasks/components/TaskDetailsPage";
 
 const router = createBrowserRouter([
   {
@@ -79,26 +86,116 @@ const router = createBrowserRouter([
             ),
           },
 
-  {
-    path: "/crm-blueprint",
+          {
+            path: "/crm-blueprint",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={getRouteReadPermissions("/crm-blueprint")}
+              >
+                <CrmBlueprintPage />
+              </ProtectedRoute>
+            ),
+          },
+
+{
+    path: "/tasks/:taskId/edit",
     element: (
-      <ProtectedRoute
-        requiredPermissions={getRouteReadPermissions("/crm-blueprint")}
-      >
-        <CrmBlueprintPage />
-      </ProtectedRoute>
+        <ProtectedRoute requiredPermissions={["tasks.update"]}>
+            <CreateTaskPage />
+        </ProtectedRoute>
     ),
-  },
-  {
-    path: "/field-tracking",
-    element: (
-      <ProtectedRoute
-        requiredPermissions={getRouteReadPermissions("/field-tracking")}
-      >
-        <FieldTrackingPage />
-      </ProtectedRoute>
-    ),
-  },
+},
+          {
+            path: "/tasks",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={["tasks.read"]}
+              >
+                <MyTasksPage />
+              </ProtectedRoute>
+            ),
+          },
+          {
+            path: "/tasks/team",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={["tasks.team.read"]}
+              >
+                <TeamTasksPage />
+              </ProtectedRoute>
+            ),
+          },
+          {
+            path: "/tasks/create",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={["tasks.create"]}
+              >
+                <CreateTaskPage />
+              </ProtectedRoute>
+            ),
+          },
+          {
+            path: "/tasks/:taskId",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={["tasks.read"]}
+              >
+                <TaskDetailsPage />
+              </ProtectedRoute>
+            ),
+          },
+          {
+            path: "/tasks/lists",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={["tasks.lists.read"]}
+              >
+                <MyListsPage />
+              </ProtectedRoute>
+            ),
+          },
+          {
+            path: "/tasks/calendar",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={["tasks.read"]}
+              >
+                <TaskCalendarPage />
+              </ProtectedRoute>
+            ),
+          },
+          {
+            path: "/tasks/notifications",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={["tasks.notifications.read"]}
+              >
+                <TaskNotificationsPage />
+              </ProtectedRoute>
+            ),
+          },
+          {
+            path: "/tasks/reports",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={["tasks.reports.read"]}
+              >
+                <TaskReportsPage />
+              </ProtectedRoute>
+            ),
+          },
+
+          {
+            path: "/field-tracking",
+            element: (
+              <ProtectedRoute
+                requiredPermissions={getRouteReadPermissions("/field-tracking")}
+              >
+                <FieldTrackingPage />
+              </ProtectedRoute>
+            ),
+          },
           {
             path: "/settings/companies",
             element: (
@@ -274,10 +371,10 @@ const router = createBrowserRouter([
 
 
   // Redirect unknown URLs
-{
-  path: "*",
-  element: <Navigate to="/dashboard" replace />,
-},
+  {
+    path: "*",
+    element: <Navigate to="/dashboard" replace />,
+  },
 ]);
 
 export default router;

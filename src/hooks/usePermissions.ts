@@ -6,15 +6,24 @@ import {
   type Permission,
 } from "../config/permissions";
 
-export function usePermissions(userPermissions?: readonly Permission[]) {
-  const { permissions: authPermissions } = useAuthContext();
+export function usePermissions(
+  userPermissions?: readonly Permission[],
+  bypassAdmin = false,
+) {
+  const { permissions: authPermissions, roles } = useAuthContext();
   const permissions = userPermissions ?? authPermissions;
+  const hasAdminRole =
+    bypassAdmin &&
+    roles.some((role) =>
+      ["admin", "super_admin"].includes(role.trim().toLowerCase()),
+    );
 
   return {
-    hasPermission: (permission: Permission) => hasPermission(permissions, permission),
+    hasPermission: (permission: Permission) =>
+      hasAdminRole || hasPermission(permissions, permission),
     hasAnyPermission: (permissionKeys: readonly Permission[]) =>
-      hasAnyPermission(permissions, permissionKeys),
+      hasAdminRole || hasAnyPermission(permissions, permissionKeys),
     hasAllPermissions: (permissionKeys: readonly Permission[]) =>
-      hasAllPermissions(permissions, permissionKeys),
+      hasAdminRole || hasAllPermissions(permissions, permissionKeys),
   };
 }

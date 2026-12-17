@@ -7,17 +7,20 @@ interface ProtectedRouteProps {
   children?: ReactNode;
   requiredPermissions?: readonly string[];
   requiredAllPermissions?: readonly string[];
+  bypassRoles?: readonly string[];
 }
 
 function ProtectedRoute({
   children,
   requiredPermissions,
   requiredAllPermissions,
+  bypassRoles,
 }: ProtectedRouteProps) {
   const {
     isAuthenticated,
     isLoading,
     authState,
+    roles,
     hasAnyPermission,
     hasAllPermissions,
     initialize,
@@ -87,6 +90,11 @@ function ProtectedRoute({
 
   // Check required permissions.
   if (
+    !bypassRoles?.some((role) =>
+      roles.some((userRole) =>
+        userRole.trim().toLowerCase() === role.trim().toLowerCase(),
+      ),
+    ) &&
     requiredPermissions &&
     (requiredPermissions.length === 0 ||
       !hasAnyPermission(requiredPermissions))
@@ -95,6 +103,11 @@ function ProtectedRoute({
   }
 
   if (
+    !bypassRoles?.some((role) =>
+      roles.some((userRole) =>
+        userRole.trim().toLowerCase() === role.trim().toLowerCase(),
+      ),
+    ) &&
     requiredAllPermissions &&
     (requiredAllPermissions.length === 0 ||
       !hasAllPermissions(requiredAllPermissions))
