@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuthContext } from "../contexts/useAuthContext";
 import {
-  getModulePermission,
   getRouteReadPermissions,
 } from "../config/permissions";
 import ProfileMenu from "../features/auth/components/ProfileMenu.tsx";
@@ -12,22 +11,23 @@ import "./main-layout.css";
 type MenuItem = {
   label: string;
   path: string;
-  icon: string;
+  icon?: string;
+  requiredPermissions?: string[];
 };
 
 type NavigationItem =
   | {
-      label: string;
-      path: string;
-      icon: string;
-      type: "link";
-    }
+    label: string;
+    path: string;
+    icon: string;
+    type: "link";
+  }
   | {
-      label: string;
-      icon: string;
-      type: "menu";
-      items: MenuItem[];
-    };
+    label: string;
+    icon: string;
+    type: "menu";
+    items: MenuItem[];
+  };
 
 const navigation: NavigationItem[] = [
   {
@@ -36,17 +36,54 @@ const navigation: NavigationItem[] = [
     icon: "bi-grid-1x2-fill",
     type: "link",
   },
-{
-  label: "CRM Blueprint",
-  path: "/crm-blueprint",
-  icon: "bi-diagram-3",
-  type: "link",
-},
+  {
+    label: "CRM Blueprint",
+    path: "/crm-blueprint",
+    icon: "bi-diagram-3",
+    type: "link",
+  },
   {
     label: "Field Tracking",
     path: "/field-tracking",
     icon: "bi-geo-alt-fill",
     type: "link",
+  },
+  {
+    label: "Task Management",
+    icon: "bi-list-check",
+    type: "menu",
+    items: [
+      {
+        label: "My Tasks",
+        path: "/tasks",
+        requiredPermissions: ["tasks.read"],
+      },
+      {
+        label: "Team Tasks",
+        path: "/tasks/team",
+        requiredPermissions: ["tasks.team.read"],
+      },
+      {
+        label: "My Lists",
+        path: "/tasks/lists",
+        requiredPermissions: ["tasks.lists.read"],
+      },
+      {
+        label: "Calendar",
+        path: "/tasks/calendar",
+        requiredPermissions: ["tasks.read"],
+      },
+      {
+        label: "Reports",
+        path: "/tasks/reports",
+        requiredPermissions: ["tasks.reports.read"],
+      },
+      {
+        label: "Notifications",
+        path: "/tasks/notifications",
+        requiredPermissions: ["tasks.notifications.read"],
+      },
+    ],
   },
   {
     label: "Settings",
@@ -258,9 +295,8 @@ function MainLayout() {
 
   return (
     <div
-      className={`crm-layout ${
-        menuOpen ? "crm-mobile-menu-open" : ""
-      } ${sidebarCollapsed ? "crm-sidebar-collapsed" : ""}`}
+      className={`crm-layout ${menuOpen ? "crm-mobile-menu-open" : ""
+        } ${sidebarCollapsed ? "crm-sidebar-collapsed" : ""}`}
     >
       {/* Mobile backdrop */}
       {menuOpen && (
@@ -274,9 +310,8 @@ function MainLayout() {
 
       {/* Sidebar */}
       <aside
-        className={`crm-sidebar ${
-          menuOpen ? "crm-sidebar-open" : ""
-        }`}
+        className={`crm-sidebar ${menuOpen ? "crm-sidebar-open" : ""
+          }`}
       >
         {/* Brand and collapse button */}
         <div className="crm-brand-row">
@@ -286,13 +321,13 @@ function MainLayout() {
             onClick={handleNavigation}
             title="ROCKSTAR CRM"
           >
-<span className="crm-brand-icon">
-    <img
-        src="/s-rockstar-logo.png"
-        alt="Rockstar Logo"
-        className="crm-brand-logo"
-    />
-</span>
+            <span className="crm-brand-icon">
+              <img
+                src="/s-rockstar-logo.png"
+                alt="Rockstar Logo"
+                className="crm-brand-logo"
+              />
+            </span>
 
             <span className="crm-brand-text">
               <strong>ROCKSTAR</strong>
@@ -312,11 +347,10 @@ function MainLayout() {
             }
           >
             <i
-              className={`bi ${
-                sidebarCollapsed
+              className={`bi ${sidebarCollapsed
                   ? "bi-chevron-right"
                   : "bi-chevron-left"
-              }`}
+                }`}
             />
           </button>
         </div>
@@ -331,17 +365,17 @@ function MainLayout() {
               const requiredPermissions =
                 getRouteReadPermissions(item.path);
 
-             const hasRequiredPermission =
+const hasRequiredPermission =
   item.path === "/field-tracking"
     ? requiredPermissions.some(hasPermission)
     : requiredPermissions.every(hasPermission);
 
-if (
-  requiredPermissions.length === 0 ||
-  !hasRequiredPermission
-) {
-  return null;
-}
+              if (
+                requiredPermissions.length === 0 ||
+                !hasRequiredPermission
+              ) {
+                return null;
+              }
 
               return (
                 <NavLink
@@ -360,15 +394,16 @@ if (
               );
             }
 
-            // Filter submenu items according to read permissions.
-            const visibleItems = item.items.filter((subItem) => {
-              const permission = getModulePermission(
-                subItem.path,
-                "read",
-              );
+const visibleItems = item.items.filter((subItem) => {
+  const requiredPermissions =
+    subItem.requiredPermissions ??
+    getRouteReadPermissions(subItem.path);
 
-              return Boolean(permission && hasPermission(permission));
-            });
+  return (
+    requiredPermissions.length > 0 &&
+    requiredPermissions.every(hasPermission)
+  );
+});
 
             if (visibleItems.length === 0) return null;
 
@@ -385,16 +420,14 @@ if (
 
             return (
               <section
-                className={`crm-menu-section ${
-                  isActiveMenu ? "has-active-route" : ""
-                } ${isOpen ? "is-open" : ""}`}
+                className={`crm-menu-section ${isActiveMenu ? "has-active-route" : ""
+                  } ${isOpen ? "is-open" : ""}`}
                 key={item.label}
               >
                 <button
                   type="button"
-                  className={`crm-menu-heading ${
-                    isActiveMenu ? "active" : ""
-                  }`}
+                  className={`crm-menu-heading ${isActiveMenu ? "active" : ""
+                    }`}
                   onClick={() => toggleMenu(item.label)}
                   aria-expanded={isOpen}
                   title={sidebarCollapsed ? item.label : undefined}
@@ -408,9 +441,8 @@ if (
                   </span>
 
                   <i
-                    className={`bi ${
-                      isOpen ? "bi-chevron-down" : "bi-chevron-right"
-                    } crm-chevron`}
+                    className={`bi ${isOpen ? "bi-chevron-down" : "bi-chevron-right"
+                      } crm-chevron`}
                   />
                 </button>
 
@@ -428,8 +460,7 @@ if (
                         aria-label={subItem.label}
                         onClick={handleNavigation}
                         className={({ isActive }) =>
-                          `crm-submenu-link ${
-                            !sidebarCollapsed && isActive ? "active" : ""
+                          `crm-submenu-link ${!sidebarCollapsed && isActive ? "active" : ""
                           }`
                         }
                       >
