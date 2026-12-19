@@ -1,17 +1,29 @@
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ChangeEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+
 import {
     createTask,
     getTaskById,
     updateTask,
+    getTaskEmployeeOptions,
+    getTaskAttachments,
+    uploadTaskAttachment,
+    deleteTaskAttachment,
+    createTaskSubtask,
+    updateTaskSubtask,
+    deleteTaskSubtask,
+    type TaskEmployeeOption,
+    type TaskAttachment,
 } from "../api/tasks.api";
+
 import { usePermissions } from "../../../hooks/usePermissions";
 
 import type {
     CreateTaskPayload,
     TaskPriority,
     TaskVisibility,
+    CreateTaskSubtaskPayload,
 } from "../types/tasks.types";
 
 import "../styles/tasks-common.css";
@@ -25,21 +37,52 @@ export default function CreateTaskPage() {
 
     const { hasPermission } = usePermissions();
 
+    const employeeDropdownRef = useRef<HTMLDivElement>(null);
+    const initialSubtaskIdsRef = useRef<number[]>([]);
+
     const [title, setTitle] = useState("");
     const [description, setDescription] = useState("");
     const [priority, setPriority] = useState<TaskPriority>("Medium");
     const [visibility, setVisibility] = useState<TaskVisibility>("Team");
     const [startDate, setStartDate] = useState("");
     const [dueDate, setDueDate] = useState("");
-    const [assigneeIds, setAssigneeIds] = useState("");
+
+    const [employees, setEmployees] = useState<TaskEmployeeOption[]>([]);
+    const [selectedAssigneeIds, setSelectedAssigneeIds] = useState<number[]>([]);
+
+    const [subtasks, setSubtasks] = useState<CreateTaskSubtaskPayload[]>([]);
+    const [editingSubtaskIndex, setEditingSubtaskIndex] = useState<number | null>(null);
+
+    const [existingAttachments, setExistingAttachments] = useState<TaskAttachment[]>([]);
+    const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+
+    const [employeeSearch, setEmployeeSearch] = useState("");
+    const [employeeDropdownOpen, setEmployeeDropdownOpen] = useState(false);
 
     const [submitting, setSubmitting] = useState(false);
     const [loading, setLoading] = useState(isEditMode);
     const [error, setError] = useState("");
 
     const canCreate = hasPermission("tasks.create");
-    const canUpdate = hasPermission("tasks.update");
+    const canUpdate =
+        hasPermission("tasks.update") ||
+        hasPermission("tasks.update_assigned");
 
+    // LOAD EMPLOYEES
+    useEffect(() => {
+        const loadEmployees = async () => {
+            try {
+                const data = await getTaskEmployeeOptions();
+                setEmployees(data);
+            } catch (err) {
+                console.error("Unable to load employees:", err);
+            }
+        };
+
+        void loadEmployees();
+    }, []);
+
+    // LOAD EXISTING TASK IN EDIT MODE
     useEffect(() => {
         if (!isEditMode) {
             setLoading(false);
@@ -67,12 +110,30 @@ export default function CreateTaskPage() {
                 setStartDate(task.start_date?.slice(0, 10) || "");
                 setDueDate(task.due_date?.slice(0, 10) || "");
 
-                setAssigneeIds(
-                    task.assignees
-                        ?.filter((assignee) => assignee.is_active !== false)
-                        .map((assignee) => String(assignee.employee_id))
-                        .join(", ") || ""
+                setSelectedAssigneeIds(
+                    (task.assignees || [])
+                        .filter((assignee) => assignee.is_active !== false)
+                        .map((assignee) => Number(assignee.employee_id))
                 );
+
+                const existingSubtasks = task.subtasks || [];
+
+                initialSubtaskIdsRef.current = existingSubtasks
+                    .map((item) => Number(item.id))
+                    .filter((id) => Number.isInteger(id) && id > 0);
+
+                setSubtasks(
+                    existingSubtasks.map((item, index) => ({
+                        id: item.id,
+                        title: item.title || "",
+                        is_required: item.is_required ?? false,
+                        sort_order: item.sort_order ?? index + 1,
+                    }))
+                );
+
+                const attachments = await getTaskAttachments(numericTaskId);
+                setExistingAttachments(attachments);
+
             } catch (err: any) {
                 setError(
                     err?.response?.data?.message ||
@@ -87,6 +148,132 @@ export default function CreateTaskPage() {
         void loadTask();
     }, [isEditMode, numericTaskId]);
 
+    // ADD SUBTASK
+    const addSubtask = () => {
+        setSubtasks((previous) => {
+            const next = [
+                ...previous,
+                {
+                    title: "",
+                    is_required: false,
+                    sort_order: previous.length + 1,
+                },
+            ];
+
+            setEditingSubtaskIndex(next.length - 1);
+
+            return next;
+        });
+    };
+
+    // UPDATE SUBTASK
+    const updateSubtask = (
+        index: number,
+        field: keyof CreateTaskSubtaskPayload,
+        value: string | boolean
+    ) => {
+        setSubtasks((previous) =>
+            previous.map((item, i) =>
+                i === index ? { ...item, [field]: value } : item
+            )
+        );
+    };
+
+    // REMOVE SUBTASK
+    const removeSubtask = (index: number) => {
+        setSubtasks((previous) =>
+            previous
+                .filter((_, i) => i !== index)
+                .map((item, i) => ({
+                    ...item,
+                    sort_order: i + 1,
+                }))
+        );
+
+        setEditingSubtaskIndex((current) => {
+            if (current === null) return null;
+            if (current === index) return null;
+            return current > index ? current - 1 : current;
+        });
+    };
+
+    // SELECT ATTACHMENTS
+    const handleFileSelection = (
+        event: ChangeEvent<HTMLInputElement>
+    ) => {
+        const files = Array.from(event.target.files || []);
+
+        const availableSlots =
+            4 - existingAttachments.length - selectedFiles.length;
+
+        if (files.length > availableSlots) {
+            setError(
+                `Maximum 4 attachments allowed. You can add only ${Math.max(
+                    0,
+                    availableSlots
+                )} more file(s).`
+            );
+
+            event.target.value = "";
+            return;
+        }
+
+        setError("");
+
+        setSelectedFiles((previous) => [
+            ...previous,
+            ...files,
+        ]);
+
+        event.target.value = "";
+    };
+
+    // REMOVE SELECTED FILE
+    const removeSelectedFile = (index: number) => {
+        setSelectedFiles((previous) =>
+            previous.filter((_, i) => i !== index)
+        );
+    };
+
+    // DELETE EXISTING ATTACHMENT
+    const removeExistingAttachment = async (attachmentId: number) => {
+        try {
+            setError("");
+
+            await deleteTaskAttachment(attachmentId);
+
+            setExistingAttachments((previous) =>
+                previous.filter((item) => item.id !== attachmentId)
+            );
+
+        } catch (err: any) {
+            setError(
+                err?.response?.data?.message ||
+                err?.message ||
+                "Unable to delete attachment."
+            );
+        }
+    };
+
+    // CLOSE EMPLOYEE DROPDOWN ON OUTSIDE CLICK
+    useEffect(() => {
+        const handleOutsideClick = (event: MouseEvent) => {
+            if (
+                employeeDropdownRef.current &&
+                !employeeDropdownRef.current.contains(event.target as Node)
+            ) {
+                setEmployeeDropdownOpen(false);
+            }
+        };
+
+        document.addEventListener("mousedown", handleOutsideClick);
+
+        return () => {
+            document.removeEventListener("mousedown", handleOutsideClick);
+        };
+    }, []);
+
+    // SUBMIT TASK
     const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         setError("");
@@ -96,14 +283,19 @@ export default function CreateTaskPage() {
             return;
         }
 
-        const parsedAssigneeIds = [
-            ...new Set(
-                assigneeIds
-                    .split(",")
-                    .map((id) => Number(id.trim()))
-                    .filter((id) => Number.isInteger(id) && id > 0)
-            ),
-        ];
+        if (existingAttachments.length + selectedFiles.length > 4) {
+            setError("Maximum 4 attachments are allowed per task.");
+            return;
+        }
+
+        const validSubtasks = subtasks
+            .filter((item) => item.title.trim())
+            .map((item, index) => ({
+                ...item,
+                title: item.title.trim(),
+                is_required: item.is_required ?? false,
+                sort_order: index + 1,
+            }));
 
         const payload: CreateTaskPayload = {
             title: title.trim(),
@@ -112,19 +304,83 @@ export default function CreateTaskPage() {
             visibility,
             start_date: startDate || null,
             due_date: dueDate || null,
-            assignee_ids: parsedAssigneeIds,
+            assignee_ids: selectedAssigneeIds,
+            ...(isEditMode ? {} : {
+                subtasks: validSubtasks.map((item) => ({
+                    title: item.title,
+                    is_required: item.is_required,
+                    sort_order: item.sort_order,
+                })),
+            }),
         };
 
         try {
             setSubmitting(true);
 
+            let savedTaskId = numericTaskId;
+
             if (isEditMode) {
+                // UPDATE MAIN TASK
                 await updateTask(numericTaskId, payload);
+
+                // EXISTING SUBTASKS: UPDATE
+                const retainedSubtaskIds = validSubtasks
+                    .map((item) => Number(item.id))
+                    .filter((id) => Number.isInteger(id) && id > 0);
+
+                for (const item of validSubtasks) {
+                    if (item.id) {
+                        await updateTaskSubtask(
+                            numericTaskId,
+                            item.id,
+                            {
+                                title: item.title,
+                                sort_order: item.sort_order,
+                            }
+                        );
+                    } else {
+                        // NEW SUBTASK
+                        await createTaskSubtask(
+                            numericTaskId,
+                            {
+                                title: item.title,
+                                is_required: item.is_required,
+                                sort_order: item.sort_order,
+                            }
+                        );
+                    }
+                }
+
+                // DELETE REMOVED EXISTING SUBTASKS
+                const deletedSubtaskIds =
+                    initialSubtaskIdsRef.current.filter(
+                        (id) => !retainedSubtaskIds.includes(id)
+                    );
+
+                for (const id of deletedSubtaskIds) {
+                    await deleteTaskSubtask(numericTaskId, id);
+                }
+
             } else {
-                await createTask(payload);
+                // CREATE MAIN TASK WITH SUBTASKS
+                const createdTask = await createTask(payload);
+
+                savedTaskId = Number(createdTask.id);
+
+                if (!Number.isInteger(savedTaskId) || savedTaskId <= 0) {
+                    throw new Error(
+                        "Task was created, but task ID was not returned."
+                    );
+                }
+            }
+
+            // UPLOAD ATTACHMENTS
+            for (const file of selectedFiles) {
+                await uploadTaskAttachment(savedTaskId, file);
             }
 
             navigate("/tasks", { replace: true });
+
         } catch (err: any) {
             setError(
                 err?.response?.data?.message ||
@@ -162,6 +418,7 @@ export default function CreateTaskPage() {
 
     return (
         <div className="my-tasks-page">
+
             <div className="my-tasks-header">
                 <div>
                     <h1>{isEditMode ? "Edit Task" : "Create Task"}</h1>
@@ -180,6 +437,8 @@ export default function CreateTaskPage() {
             )}
 
             <form onSubmit={handleSubmit}>
+
+                {/* TASK TITLE */}
                 <div className="mb-3">
                     <label htmlFor="task-title">Task Title *</label>
                     <input
@@ -193,17 +452,7 @@ export default function CreateTaskPage() {
                     />
                 </div>
 
-                <div className="mb-3">
-                    <label htmlFor="task-description">Description</label>
-                    <textarea
-                        id="task-description"
-                        className="form-control"
-                        value={description}
-                        onChange={(event) => setDescription(event.target.value)}
-                        rows={4}
-                    />
-                </div>
-
+                {/* PRIORITY */}
                 <div className="mb-3">
                     <label htmlFor="task-priority">Priority</label>
                     <select
@@ -221,6 +470,7 @@ export default function CreateTaskPage() {
                     </select>
                 </div>
 
+                {/* VISIBILITY */}
                 <div className="mb-3">
                     <label htmlFor="task-visibility">Visibility</label>
                     <select
@@ -236,6 +486,7 @@ export default function CreateTaskPage() {
                     </select>
                 </div>
 
+                {/* START DATE */}
                 <div className="mb-3">
                     <label htmlFor="task-start-date">Start Date</label>
                     <input
@@ -247,6 +498,7 @@ export default function CreateTaskPage() {
                     />
                 </div>
 
+                {/* DUE DATE */}
                 <div className="mb-3">
                     <label htmlFor="task-due-date">Due Date</label>
                     <input
@@ -258,24 +510,339 @@ export default function CreateTaskPage() {
                     />
                 </div>
 
-                <div className="mb-3">
-                    <label htmlFor="task-assignees">
-                        Assignee Employee IDs
-                    </label>
+                {/* EMPLOYEE ASSIGNMENT */}
+                <div
+                    className="mb-3 position-relative"
+                    ref={employeeDropdownRef}
+                >
+                    <label className="form-label">Assign Employees</label>
+
                     <input
-                        id="task-assignees"
                         type="text"
                         className="form-control"
-                        placeholder="Example: 12, 15, 20"
-                        value={assigneeIds}
-                        onChange={(event) => setAssigneeIds(event.target.value)}
+                        placeholder="Search employee name..."
+                        value={employeeSearch}
+                        onFocus={() => setEmployeeDropdownOpen(true)}
+                        onChange={(event) => {
+                            setEmployeeSearch(event.target.value);
+                            setEmployeeDropdownOpen(true);
+                        }}
                     />
-                    <small>
-                        Enter employee IDs separated by commas.
-                        Leave blank if unassigned.
-                    </small>
+
+                    {employeeDropdownOpen && (
+                        <div
+                            className="border rounded bg-white mt-1"
+                            style={{
+                                maxHeight: "220px",
+                                overflowY: "auto",
+                                position: "absolute",
+                                top: "100%",
+                                left: 0,
+                                zIndex: 1000,
+                                width: "100%",
+                            }}
+                        >
+                            {employees
+                                .filter((employee) =>
+                                    employee.employee_name.toLowerCase().includes(
+                                        employeeSearch.toLowerCase()
+                                    ) ||
+                                    String(employee.employee_code || "")
+                                        .toLowerCase()
+                                        .includes(employeeSearch.toLowerCase())
+                                )
+                                .map((employee) => {
+                                    const id = Number(employee.id);
+                                    const checked = selectedAssigneeIds.includes(id);
+
+                                    return (
+                                        <label
+                                            key={id}
+                                            className="d-flex align-items-center gap-2 px-3 py-2"
+                                            style={{
+                                                cursor: "pointer",
+                                                borderBottom: "1px solid #eee",
+                                            }}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                onChange={() => {
+                                                    setSelectedAssigneeIds((previous) =>
+                                                        checked
+                                                            ? previous.filter(
+                                                                (item) => item !== id
+                                                            )
+                                                            : [...previous, id]
+                                                    );
+                                                }}
+                                            />
+
+                                            {employee.employee_name}
+
+                                            {employee.employee_code
+                                                ? ` (${employee.employee_code})`
+                                                : ""}
+                                        </label>
+                                    );
+                                })}
+
+                            {employees.length > 0 &&
+                                !employees.some((employee) =>
+                                    employee.employee_name
+                                        .toLowerCase()
+                                        .includes(employeeSearch.toLowerCase()) ||
+                                    String(employee.employee_code || "")
+                                        .toLowerCase()
+                                        .includes(employeeSearch.toLowerCase())
+                                ) && (
+                                    <div className="p-3 text-muted">
+                                        No matching employees found.
+                                    </div>
+                                )}
+                        </div>
+                    )}
+
+                    <div className="mt-2 d-flex flex-wrap gap-2">
+                        {selectedAssigneeIds.map((id) => {
+                            const employee = employees.find(
+                                (item) => Number(item.id) === id
+                            );
+
+                            return (
+                                <span
+                                    key={id}
+                                    className="badge bg-primary p-2"
+                                >
+                                    {employee?.employee_name || `Employee ${id}`}
+
+                                    <button
+                                        type="button"
+                                        className="btn-close btn-close-white ms-2"
+                                        style={{ fontSize: "9px" }}
+                                        onClick={() =>
+                                            setSelectedAssigneeIds((previous) =>
+                                                previous.filter((item) => item !== id)
+                                            )
+                                        }
+                                    />
+                                </span>
+                            );
+                        })}
+                    </div>
+
+                    <button
+                        type="button"
+                        className="btn btn-sm btn-link px-0"
+                        onClick={() => setEmployeeDropdownOpen(false)}
+                    >
+                        Close list
+                    </button>
                 </div>
 
+                {/* SUBTASK SECTION */}
+                <div className="mb-4 mt-4 p-3 border rounded">
+
+                    <div className="d-flex justify-content-between align-items-center mb-3">
+                        <h5 className="mb-0">Subtasks</h5>
+
+                        <button
+                            type="button"
+                            className="btn btn-outline-primary btn-sm"
+                            onClick={addSubtask}
+                            disabled={submitting}
+                        >
+                            <i className="bi bi-plus-lg me-1" />
+                            Add Subtask
+                        </button>
+                    </div>
+
+                    {subtasks.length === 0 ? (
+                        <div className="text-muted text-center py-3">
+                            No subtasks added yet.
+                        </div>
+                    ) : (
+                        subtasks.map((subtask, index) => (
+                            <div
+                                key={subtask.id ?? `new-${index}`}
+                                className="border rounded p-3 mb-2"
+                            >
+                                <div className="d-flex justify-content-between align-items-center mb-2">
+
+                                    <strong>Subtask {index + 1}</strong>
+
+                                    <div className="d-flex gap-2">
+
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-outline-primary"
+                                            title="Edit Subtask"
+                                            disabled={submitting}
+                                            onClick={() =>
+                                                setEditingSubtaskIndex(index)
+                                            }
+                                        >
+                                            <i className="bi bi-pencil" />
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-outline-danger"
+                                            title="Delete Subtask"
+                                            disabled={submitting}
+                                            onClick={() => removeSubtask(index)}
+                                        >
+                                            <i className="bi bi-trash" />
+                                        </button>
+
+                                    </div>
+                                </div>
+
+                                {editingSubtaskIndex === index ? (
+                                    <input
+                                        type="text"
+                                        className="form-control"
+                                        placeholder="Write subtask here..."
+                                        value={subtask.title}
+                                        maxLength={250}
+                                        disabled={submitting}
+                                        autoFocus
+                                        onChange={(event) =>
+                                            updateSubtask(
+                                                index,
+                                                "title",
+                                                event.target.value
+                                            )
+                                        }
+                                        onBlur={() =>
+                                            setEditingSubtaskIndex(null)
+                                        }
+                                    />
+                                ) : (
+                                    <div
+                                        className="form-control bg-light"
+                                        onClick={() =>
+                                            setEditingSubtaskIndex(index)
+                                        }
+                                        style={{ cursor: "text" }}
+                                    >
+                                        {subtask.title ||
+                                            "Click here to write subtask"}
+                                    </div>
+                                )}
+
+                            </div>
+                        ))
+                    )}
+
+                    {subtasks.length > 0 && (
+                        <small className="text-muted">
+                            Total Subtasks: {subtasks.length}
+                        </small>
+                    )}
+                </div>
+
+                {/* NOTES */}
+                <div className="mb-4">
+                    <label htmlFor="task-notes" className="form-label">
+                        Notes
+                    </label>
+
+                    <textarea
+                        id="task-notes"
+                        className="form-control"
+                        value={description}
+                        onChange={(event) => setDescription(event.target.value)}
+                        rows={4}
+                        placeholder="Enter task notes..."
+                    />
+                </div>
+
+                {/* ATTACHMENTS */}
+                <div className="mb-4 p-3 border rounded">
+
+                    <h5 className="mb-3">Attachments</h5>
+
+                    {existingAttachments.length > 0 && (
+                        <div className="mb-3">
+                            <strong>Existing Attachments</strong>
+
+                            {existingAttachments.map((attachment) => (
+                                <div
+                                    key={attachment.id}
+                                    className="d-flex justify-content-between align-items-center border rounded p-2 mt-2"
+                                >
+                                    <span className="text-break">
+                                        <i className="bi bi-paperclip me-2" />
+                                        {attachment.original_file_name}
+                                    </span>
+
+                                    <button
+                                        type="button"
+                                        className="btn btn-sm btn-outline-danger ms-2"
+                                        title="Delete Attachment"
+                                        disabled={submitting}
+                                        onClick={() =>
+                                            removeExistingAttachment(attachment.id)
+                                        }
+                                    >
+                                        <i className="bi bi-trash" />
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
+                    {selectedFiles.length > 0 && (
+                        <div className="mb-3">
+                            <strong>New Attachments</strong>
+
+                            {selectedFiles.map((file, index) => (
+                                <div
+                                    key={`${file.name}-${index}`}
+                                    className="d-flex justify-content-between align-items-center border rounded p-2 mt-2"
+                                >
+                                    <span className="text-break">
+                                        <i className="bi bi-file-earmark me-2" />
+                                        {file.name}
+                                    </span>
+
+                                    <button
+                                        type="button"
+                                        className="btn btn-sm btn-outline-danger ms-2"
+                                        title="Remove File"
+                                        disabled={submitting}
+                                        onClick={() => removeSelectedFile(index)}
+                                    >
+                                        <i className="bi bi-x-lg" />
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
+                    <input
+                        type="file"
+                        className="form-control"
+                        multiple
+                        disabled={
+                            submitting ||
+                            existingAttachments.length + selectedFiles.length >= 4
+                        }
+                        onChange={handleFileSelection}
+                    />
+
+                    <small className="text-muted d-block mt-2">
+                        Maximum 4 files per task. All file types are allowed.
+                    </small>
+
+                    <small className="text-muted d-block">
+                        Selected: {existingAttachments.length + selectedFiles.length}/4
+                    </small>
+
+                </div>
+
+                {/* SUBMIT BUTTON */}
                 <button
                     type="submit"
                     className="btn btn-primary"
@@ -286,6 +853,7 @@ export default function CreateTaskPage() {
                         : (isEditMode ? "Update Task" : "Create Task")}
                 </button>
 
+                {/* CANCEL BUTTON */}
                 <button
                     type="button"
                     className="btn btn-secondary ms-2"
@@ -294,6 +862,7 @@ export default function CreateTaskPage() {
                 >
                     Cancel
                 </button>
+
             </form>
         </div>
     );

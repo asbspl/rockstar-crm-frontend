@@ -331,11 +331,11 @@ export default function MyTasksPage() {
                                         <td>
                                             <div className="my-task-title">
                                                 <strong>{task.title}</strong>
-                                                {task.description && (
-                                                    <small>
-                                                        {task.description}
-                                                    </small>
-                                                )}
+{task.description && (
+    <small>
+        <strong>Notes:</strong> {task.description}
+    </small>
+)}
                                             </div>
                                         </td>
 
@@ -374,18 +374,18 @@ export default function MyTasksPage() {
                                         <td>
                                             {task.assignees?.length
                                                 ? task.assignees
-                                                    .map(
-                                                        (assignee) =>
-                                                            assignee.employee_name ||
-                                                            `Employee ${assignee.employee_id}`
-                                                    )
-                                                    .join(", ")
+                                                    .map((assignee) => assignee.employee_name)
+                                                    .filter(Boolean)
+                                                    .join(", ") || "Unassigned"
                                                 : "Unassigned"}
                                         </td>
                                         <td>
                                             <div className="my-task-actions">
 
-                                                {hasPermission("tasks.update") && (
+                                                {(
+    hasPermission("tasks.update") ||
+    hasPermission("tasks.update_assigned")
+) && (
                                                     <button
                                                         type="button"
                                                         className="my-task-edit-btn"

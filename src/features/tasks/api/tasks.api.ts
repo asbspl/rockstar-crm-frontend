@@ -170,6 +170,55 @@ export const deleteTaskSubtask = async (
 };
 
 // ================================
+// ATTACHMENTS
+// ================================
+
+export interface TaskAttachment {
+    id: number;
+    task_id: number;
+    original_file_name: string;
+    stored_file_name: string;
+    file_path: string;
+    mime_type?: string | null;
+    file_size?: number;
+    uploaded_by?: number;
+    created_at?: string;
+}
+
+export const getTaskAttachments = async (
+    taskId: number
+): Promise<TaskAttachment[]> => {
+    const response = await apiClient.get(
+        `${BASE_URL}/${taskId}/attachments`
+    );
+
+    return getData<TaskAttachment[]>(response);
+};
+
+export const uploadTaskAttachment = async (
+    taskId: number,
+    file: File
+): Promise<TaskAttachment> => {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const response = await apiClient.post(
+        `${BASE_URL}/${taskId}/attachments`,
+        formData
+    );
+
+    return getData<TaskAttachment>(response);
+};
+
+export const deleteTaskAttachment = async (
+    attachmentId: number
+): Promise<void> => {
+    await apiClient.delete(
+        `${BASE_URL}/attachments/${attachmentId}`
+    );
+};
+
+// ================================
 // COMMENTS
 // ================================
 
@@ -274,3 +323,25 @@ export const getTaskCalendar = async (filters: {
 
     return getData<Task[]>(response);
 };
+
+export interface TaskEmployeeOption {
+    id: number;
+    employee_name: string;
+    employee_code?: string;
+}
+
+export async function getTaskEmployeeOptions(): Promise<TaskEmployeeOption[]> {
+    const response = await apiClient.get(`${BASE_URL}/employee-options`);
+
+    const data = response.data?.data ?? response.data;
+
+    if (Array.isArray(data)) {
+        return data;
+    }
+
+    if (Array.isArray(data?.employees)) {
+        return data.employees;
+    }
+
+    return [];
+}

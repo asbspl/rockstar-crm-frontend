@@ -122,6 +122,7 @@ export interface UpdateTaskPayload extends Partial<CreateTaskPayload> {
 }
 
 export interface CreateTaskSubtaskPayload {
+    id?: number;
     title: string;
     description?: string;
     is_required?: boolean;
@@ -178,10 +179,10 @@ export interface TaskAttachment {
     task_id: number;
     comment_id?: number | null;
     uploaded_by: number;
-    original_filename: string;
-    stored_filename?: string;
-    file_path?: string;
-    mime_type: string;
+    original_file_name: string;
+    stored_file_name: string;
+    file_path: string;
+    mime_type?: string | null;
     file_size: number;
     created_at?: string;
 }
