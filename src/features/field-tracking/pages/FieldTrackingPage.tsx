@@ -12,6 +12,9 @@ import { Camera, CameraDirection } from "@capacitor/camera";
 import { Check, Search } from "lucide-react";
 import { getAccessToken, getRefreshToken } from "../../auth/api/auth.api";
 import { env } from "../../../config/env";
+import PuneAreaLayers from "../components/PuneAreaLayers";
+import puneAreaData from "../data/puneAreaData.json";
+
 import { useAuthContext } from "../../../contexts/useAuthContext";
 import {
   createFieldLead,
@@ -112,9 +115,12 @@ openInternetPanel(): Promise<void>;
     accepted: boolean;
     reason: string;
   }> }>;
+    getTrackingRecoveryPermissionStatus(): Promise<{ granted: boolean }>;
+  openTrackingRecoverySettings(): Promise<{ opened: boolean }>;
 }>("FieldTracking");
 
 
+  
 
 function FocusLead({ lead }: { lead: FieldLead | null }) {
   const map = useGoogleMap();
@@ -304,31 +310,73 @@ function FollowSelectedBike({
 type AutoFocusEmployeesProps = {
   employees: LiveEmployee[];
   isAdmin: boolean;
-  resetKey: string;
   selectedEmployeeIds: number[];
+  selectedEmployeeId?: number | null;
 };
 
 function AutoFocusEmployees({
   employees,
   isAdmin,
-  resetKey,
   selectedEmployeeIds,
+  selectedEmployeeId,
 }: AutoFocusEmployeesProps) {
-  const map = useGoogleMap();
-  const hasInitialAdminFitRef = useRef(false);
-  const previousResetKeyRef = useRef(resetKey);
+const map = useGoogleMap();
+const lastFocusedEmployeeRef = useRef<number | null>(null);
+const userInteractedRef = useRef(false);
+
+useEffect(() => {
+  if (!map) return;
+
+  const markUserInteraction = () => {
+    userInteractedRef.current = true;
+  };
+
+  const zoomListener = map.addListener("zoom_changed", markUserInteraction);
+  const dragListener = map.addListener("dragstart", markUserInteraction);
+
+  return () => {
+    google.maps.event.removeListener(zoomListener);
+    google.maps.event.removeListener(dragListener);
+  };
+}, [map]);
 
   useEffect(() => {
     if (!map) return;
 
-    // Date kiwa employee filter change zala tar navin focus allow kara.
-    if (previousResetKeyRef.current !== resetKey) {
-      previousResetKeyRef.current = resetKey;
-      hasInitialAdminFitRef.current = false;
+    if (userInteractedRef.current) return;
+
+    // Selected employee asel tar tyalach priority.
+    const selectedEmployee = selectedEmployeeId != null
+      ? employees.find(
+          (employee) =>
+            employee.employee_id === selectedEmployeeId &&
+            employee.latitude != null &&
+            employee.longitude != null &&
+            Number.isFinite(Number(employee.latitude)) &&
+            Number.isFinite(Number(employee.longitude)) &&
+            !(Number(employee.latitude) === 0 &&
+              Number(employee.longitude) === 0)
+        )
+      : undefined;
+
+    if (selectedEmployee) {
+      // Same employee sathi GPS update zalyavar map reset nako.
+      if (lastFocusedEmployeeRef.current === selectedEmployeeId) return;
+
+      map.setCenter({
+        lat: Number(selectedEmployee.latitude),
+        lng: Number(selectedEmployee.longitude),
+      });
+      map.setZoom(17);
+
+      lastFocusedEmployeeRef.current = selectedEmployeeId ?? null;
+      return;
     }
 
-    // Ekda focus zalyavar GPS updates mule map punha move karu naka.
-    if (hasInitialAdminFitRef.current) return;
+    // Selected employee cha GPS ajun milala nasel tar wait kar.
+    if (selectedEmployeeId != null) return;
+
+    if (lastFocusedEmployeeRef.current !== null) return;
 
     const validEmployees = employees.filter((employee) => {
       const lat = Number(employee.latitude);
@@ -345,72 +393,23 @@ function AutoFocusEmployees({
       );
     });
 
-    if (validEmployees.length === 0) return;
+    const employeesToFocus =
+      isAdmin && selectedEmployeeIds.length > 0
+        ? validEmployees.filter((employee) =>
+            selectedEmployeeIds.includes(employee.employee_id)
+          )
+        : validEmployees;
 
-    // EMPLOYEE: first load la latest GPS location var focus.
-    if (!isAdmin) {
-      const latestEmployee = validEmployees.reduce((latest, employee) =>
-        new Date(employee.captured_at || 0).getTime() >
-        new Date(latest.captured_at || 0).getTime()
-          ? employee
-          : latest
-      );
-
-      map.panTo({
-        lat: Number(latestEmployee.latitude),
-        lng: Number(latestEmployee.longitude),
+    if (employeesToFocus.length === 1) {
+      map.setCenter({
+        lat: Number(employeesToFocus[0].latitude),
+        lng: Number(employeesToFocus[0].longitude),
       });
-
       map.setZoom(17);
-      hasInitialAdminFitRef.current = true;
-      return;
-    }
-
-    // ADMIN: selected employees astil tar tyannach focus kara.
-    if (selectedEmployeeIds.length > 0) {
-      const selectedEmployees = validEmployees.filter((employee) =>
-        selectedEmployeeIds.includes(employee.employee_id)
-      );
-
-      // Selected employees cha GPS data yeiparyant wait kara.
-      if (selectedEmployees.length === 0) return;
-
-      if (selectedEmployees.length === 1) {
-        map.panTo({
-          lat: Number(selectedEmployees[0].latitude),
-          lng: Number(selectedEmployees[0].longitude),
-        });
-
-        map.setZoom(17);
-      } else {
-        const bounds = new google.maps.LatLngBounds();
-
-        selectedEmployees.forEach((employee) => {
-          bounds.extend({
-            lat: Number(employee.latitude),
-            lng: Number(employee.longitude),
-          });
-        });
-
-        map.fitBounds(bounds, 70);
-      }
-
-      hasInitialAdminFitRef.current = true;
-      return;
-    }
-
-    // ADMIN: initial load la sagle employees ekdach fit kara.
-    if (validEmployees.length === 1) {
-      map.panTo({
-        lat: Number(validEmployees[0].latitude),
-        lng: Number(validEmployees[0].longitude),
-      });
-
-      map.setZoom(17);
-    } else {
+    } else if (employeesToFocus.length > 1) {
       const bounds = new google.maps.LatLngBounds();
 
-      validEmployees.forEach((employee) => {
+      employeesToFocus.forEach((employee) => {
         bounds.extend({
           lat: Number(employee.latitude),
           lng: Number(employee.longitude),
@@ -420,13 +419,15 @@ function AutoFocusEmployees({
       map.fitBounds(bounds, 70);
     }
 
-    hasInitialAdminFitRef.current = true;
+    if (employeesToFocus.length > 0) {
+      lastFocusedEmployeeRef.current = -1;
+    }
   }, [
     map,
     employees,
     isAdmin,
-    resetKey,
     selectedEmployeeIds,
+    selectedEmployeeId,
   ]);
 
   return null;
@@ -954,6 +955,19 @@ const gpsUploadInFlightRef = useRef(false);
         accessToken,
         refreshToken: refreshToken || "",
       });
+
+      try {
+        const recovery =
+          await FieldTrackingNative.getTrackingRecoveryPermissionStatus();
+
+        if (!recovery.granted) {
+          setNotice(
+            "Tracking is active. Enable Alarms & reminders permission in Android Settings for automatic tracking recovery."
+          );
+        }
+      } catch (recoveryError) {
+        console.warn("Unable to check tracking recovery permission.", recoveryError);
+      }
     }
   };
 
@@ -1460,8 +1474,27 @@ const handleStart = async () => {
       }
     }
 
-    setSession(nextSession);
-    setNotice("Tracking started.");
+      setSession(nextSession);
+
+    let recoveryPermissionGranted = true;
+
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const recovery =
+          await FieldTrackingNative.getTrackingRecoveryPermissionStatus();
+
+        recoveryPermissionGranted = recovery.granted;
+      } catch (recoveryError) {
+        console.warn("Unable to check tracking recovery permission.", recoveryError);
+        recoveryPermissionGranted = false;
+      }
+    }
+
+    setNotice(
+      recoveryPermissionGranted
+        ? "Tracking started."
+        : "Tracking started, but automatic recovery is not enabled. Enable Alarms & reminders permission in Android Settings."
+    );
   } catch (reason: any) {
     setError(reason?.message || "Unable to start tracking.");
   } finally {
@@ -1496,9 +1529,12 @@ const handleStart = async () => {
 
 
 const openLeadForm = async () => {
+  // Modal immediately open
   setError("");
   setNotice("");
   setPhotoValidationError(false);
+  setLeadFormStep("type");
+  setLeadFormOpen(true);
 
   if (!navigator.geolocation) {
     setError("GPS is not available.");
@@ -1556,8 +1592,6 @@ const openLeadForm = async () => {
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setCurrent(position);
-        setLeadFormStep("type");
-        setLeadFormOpen(true);
       },
       (reason) => {
         setError(reason.message || "GPS permission is required.");
@@ -1720,12 +1754,18 @@ const openLeadForm = async () => {
         if (requestId !== cameraRequestIdRef.current) return;
         if (!photoResponse.ok) throw new Error("Unable to read the captured camera photo.");
         const blob = await photoResponse.blob();
-        const file = new File([blob], "shop-site.jpg", { type: "image/jpeg" });
-        setShopPhotoPreview(URL.createObjectURL(file));
-        setPhotoUploadState("captured");
-        cameraRequestActiveRef.current = false;
-        setCameraRequesting(false);
-        await uploadCapturedPhoto(file, previousUploadId);
+const file = new File([blob], "shop-site.jpg", { type: "image/jpeg" });
+
+setShopPhotoPreview((previousPreview) => {
+  if (previousPreview) {
+    URL.revokeObjectURL(previousPreview);
+  }
+
+  return URL.createObjectURL(file);
+});
+
+setPhotoUploadState("captured");
+await uploadCapturedPhoto(file, previousPhotoUploadIdRef.current);
         return;
       }
 
@@ -2439,8 +2479,6 @@ const hasRoadGeometry = hasMatchedGeometry || hasRecoveredGeometry;
 ) : (
 <GoogleMap
   mapContainerClassName="ft-map"
-  center={{ lat: 18.4575, lng: 73.8508 }}
-  zoom={13}
   options={{
     streetViewControl: false,
     fullscreenControl: true,
@@ -2448,16 +2486,19 @@ const hasRoadGeometry = hasMatchedGeometry || hasRecoveredGeometry;
     clickableIcons: false,
     mapTypeId: google.maps.MapTypeId.ROADMAP,
   }}
+  onLoad={(map) => {
+    map.setCenter({ lat: 18.5204, lng: 73.8567 });
+    map.setZoom(12);
+  }}
 >
-<AutoFocusEmployees
-  employees={visibleLiveEmployees}
-  isAdmin={canAdminView}
-  resetKey={`${selectedDate}:${selectedEmployeeIds
-    .slice()
-    .sort((a, b) => a - b)
-    .join(",")}`}
-  selectedEmployeeIds={selectedEmployeeIds}
-/>
+  <PuneAreaLayers mapData={puneAreaData} />
+
+  <AutoFocusEmployees
+    employees={visibleLiveEmployees}
+    isAdmin={canAdminView}
+    selectedEmployeeIds={selectedEmployeeIds}
+    selectedEmployeeId={selectedBikeEmployeeId}
+  />
 
   <FollowSelectedBike
     employee={selectedBikeEmployee}
@@ -2632,7 +2673,7 @@ const hasRoadGeometry = hasMatchedGeometry || hasRecoveredGeometry;
             }}
             icon={{
               path: google.maps.SymbolPath.CIRCLE,
-              scale: 9,
+               scale: isSelected ? 27 : 22,
               fillColor: getEmployeeColor(lead.employee_id),
               fillOpacity: 1,
               strokeColor: "#ffffff",

@@ -312,14 +312,26 @@ private void preciseLocationPermissionCallback(PluginCall call) {
     }
 
 
+
 @PluginMethod
 public void stop(PluginCall call) {
-    getContext().stopService(
-        new Intent(getContext(), FieldTrackingService.class)
-    );
 
-    getContext()
-        .getSharedPreferences("field_tracking", android.content.Context.MODE_PRIVATE)
+    Context context = getContext();
+
+    try {
+        // Cancel any pending automatic recovery alarm.
+        FieldTrackingService.cancelTrackingRecovery(context);
+
+        // Stop the foreground tracking service.
+        context.stopService(
+            new Intent(context, FieldTrackingService.class)
+        );
+
+        // Clear saved session credentials only after the stop request.
+        context.getSharedPreferences(
+            "field_tracking",
+            Context.MODE_PRIVATE
+        )
         .edit()
         .remove("session_id")
         .remove("api_base_url")
@@ -327,10 +339,21 @@ public void stop(PluginCall call) {
         .remove("refresh_token")
         .apply();
 
-    JSObject result = new JSObject();
-    result.put("stopped", true);
-    call.resolve(result);
+        JSObject result = new JSObject();
+        result.put("stopped", true);
+        call.resolve(result);
+
+    } catch (Exception error) {
+        android.util.Log.e(
+            "FieldTracking",
+            "Unable to stop tracking service safely.",
+            error
+        );
+
+        call.reject("Unable to stop tracking service.");
+    }
 }
+
 
     @PluginMethod
     public void flushBeforeStop(PluginCall call) {

@@ -1505,19 +1505,42 @@ private void scheduleTrackingRecovery() {
     }
 }
 
-private void cancelTrackingRecovery() {
-    try {
-        AlarmManager alarmManager =
-            (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+public static void cancelTrackingRecovery(Context context) {
+    if (context == null) return;
 
-        PendingIntent pendingIntent =
-            getTrackingRestartPendingIntent();
+    try {
+        Context appContext = context.getApplicationContext();
+
+        AlarmManager alarmManager =
+            (AlarmManager) appContext.getSystemService(Context.ALARM_SERVICE);
+
+        Intent intent = new Intent(
+            appContext,
+            FieldTrackingBootReceiver.class
+        );
+
+        intent.setAction(
+            FieldTrackingBootReceiver.ACTION_RESTART_TRACKING
+        );
+
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            2048,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
 
         if (alarmManager != null) {
             alarmManager.cancel(pendingIntent);
         }
 
         pendingIntent.cancel();
+
+        recordLifecycleDiagnostic(
+            appContext,
+            "RECOVERY_ALARM_CANCELLED",
+            "Tracking recovery alarm cancelled"
+        );
 
     } catch (Exception error) {
         android.util.Log.e(
@@ -1528,6 +1551,10 @@ private void cancelTrackingRecovery() {
     }
 }
 
+private void cancelTrackingRecovery() {
+    cancelTrackingRecovery(this);
+}
+
 
 
 @Override
@@ -1536,19 +1563,30 @@ public void onTaskRemoved(Intent rootIntent) {
     recordLifecycleDiagnostic(
         this,
         "TASK_REMOVED",
-        "Recent Apps task removed; scheduling tracking recovery"
+        "Recent Apps task removed; manualStop=" + manualStopInProgress
     );
 
-    android.util.Log.w(
-        "FieldTracking",
-        "Recent Apps task removed. Scheduling tracking recovery."
-    );
+    if (!manualStopInProgress && sessionId > 0) {
 
-    scheduleTrackingRecovery();
+        android.util.Log.w(
+            "FieldTracking",
+            "Recent Apps task removed. Scheduling tracking recovery."
+        );
+
+        scheduleTrackingRecovery();
+
+    } else {
+
+        android.util.Log.i(
+            "FieldTracking",
+            "Recovery not scheduled because tracking was manually stopped."
+        );
+
+        cancelTrackingRecovery();
+    }
 
     super.onTaskRemoved(rootIntent);
 }
-
 
     @Override
     public void onDestroy() {
@@ -1591,6 +1629,22 @@ if (locationThread != null) {
     locationThread.quitSafely();
     locationThread = null;
 }
+
+if (!manualStopInProgress && sessionId > 0) {
+
+    recordLifecycleDiagnostic(
+        this,
+        "UNEXPECTED_DESTROY_RECOVERY",
+        "Service destroyed unexpectedly; scheduling recovery"
+    );
+
+    scheduleTrackingRecovery();
+
+} else {
+
+    cancelTrackingRecovery();
+}
+
 
 super.onDestroy();
     }
