@@ -105,8 +105,11 @@ export default function CreateTaskPage() {
                 setTitle(task.title || "");
                 setDescription(task.description || "");
                 setPriority(task.priority || "Medium");
-                setVisibility(task.visibility || "Team");
-
+                setVisibility(
+    String(task.visibility).toLowerCase() === "private"
+        ? "Private"
+        : "Team"
+);
                 setStartDate(task.start_date?.slice(0, 10) || "");
                 setDueDate(task.due_date?.slice(0, 10) || "");
 
@@ -116,23 +119,24 @@ export default function CreateTaskPage() {
                         .map((assignee) => Number(assignee.employee_id))
                 );
 
-                const existingSubtasks = task.subtasks || [];
+const existingSubtasks = task.subtasks || [];
 
-                initialSubtaskIdsRef.current = existingSubtasks
-                    .map((item) => Number(item.id))
-                    .filter((id) => Number.isInteger(id) && id > 0);
+initialSubtaskIdsRef.current = existingSubtasks
+    .map((item) => Number(item.id))
+    .filter((id) => Number.isInteger(id) && id > 0);
 
-                setSubtasks(
-                    existingSubtasks.map((item, index) => ({
-                        id: item.id,
-                        title: item.title || "",
-                        is_required: item.is_required ?? false,
-                        sort_order: item.sort_order ?? index + 1,
-                    }))
-                );
+setSubtasks(
+    existingSubtasks.map((item, index) => ({
+        id: item.id,
+        title: item.title || "",
+        is_required: item.is_required ?? false,
+        sort_order: item.sort_order ?? index + 1,
+        priority: item.priority || "Medium",
+    }))
+);
 
-                const attachments = await getTaskAttachments(numericTaskId);
-                setExistingAttachments(attachments);
+const attachments = await getTaskAttachments(numericTaskId);
+setExistingAttachments(attachments);
 
             } catch (err: any) {
                 setError(
@@ -149,22 +153,23 @@ export default function CreateTaskPage() {
     }, [isEditMode, numericTaskId]);
 
     // ADD SUBTASK
-    const addSubtask = () => {
-        setSubtasks((previous) => {
-            const next = [
-                ...previous,
-                {
-                    title: "",
-                    is_required: false,
-                    sort_order: previous.length + 1,
-                },
-            ];
+// ADD SUBTASK
+const addSubtask = () => {
+    setSubtasks((previous) => {
+        const newSubtask: CreateTaskSubtaskPayload = {
+            title: "",
+            is_required: false,
+            sort_order: previous.length + 1,
+            priority: "Medium",
+        };
 
-            setEditingSubtaskIndex(next.length - 1);
+        const next = [...previous, newSubtask];
 
-            return next;
-        });
-    };
+        setEditingSubtaskIndex(next.length - 1);
+
+        return next;
+    });
+};
 
     // UPDATE SUBTASK
     const updateSubtask = (
@@ -287,6 +292,10 @@ export default function CreateTaskPage() {
             setError("Maximum 4 attachments are allowed per task.");
             return;
         }
+        if (subtasks.some((item) => !item.title.trim())) {
+    setError("Please enter a title for every subtask or delete the empty subtask.");
+    return;
+}
 
         const validSubtasks = subtasks
             .filter((item) => item.title.trim())
@@ -310,6 +319,7 @@ export default function CreateTaskPage() {
                     title: item.title,
                     is_required: item.is_required,
                     sort_order: item.sort_order,
+                    priority: item.priority || "Medium",
                 })),
             }),
         };
@@ -333,10 +343,12 @@ export default function CreateTaskPage() {
                         await updateTaskSubtask(
                             numericTaskId,
                             item.id,
-                            {
-                                title: item.title,
-                                sort_order: item.sort_order,
-                            }
+{
+    title: item.title,
+    sort_order: item.sort_order,
+    priority: item.priority || "Medium",
+    is_required: item.is_required ?? false,
+}
                         );
                     } else {
                         // NEW SUBTASK
@@ -346,6 +358,7 @@ export default function CreateTaskPage() {
                                 title: item.title,
                                 is_required: item.is_required,
                                 sort_order: item.sort_order,
+                                priority: item.priority || "Medium",
                             }
                         );
                     }
@@ -477,9 +490,17 @@ export default function CreateTaskPage() {
                         id="task-visibility"
                         className="form-select"
                         value={visibility}
-                        onChange={(event) =>
-                            setVisibility(event.target.value as TaskVisibility)
-                        }
+onChange={(event) => {
+    const value = event.target.value as TaskVisibility;
+
+    setVisibility(value);
+
+    if (value === "Private") {
+        setSelectedAssigneeIds([]);
+        setEmployeeSearch("");
+        setEmployeeDropdownOpen(false);
+    }
+}}
                     >
                         <option value="Team">Team</option>
                         <option value="Private">Private</option>
@@ -510,11 +531,12 @@ export default function CreateTaskPage() {
                     />
                 </div>
 
-                {/* EMPLOYEE ASSIGNMENT */}
-                <div
-                    className="mb-3 position-relative"
-                    ref={employeeDropdownRef}
-                >
+{/* EMPLOYEE ASSIGNMENT */}
+{visibility === "Team" && (
+    <div
+        className="mb-3 position-relative"
+        ref={employeeDropdownRef}
+    >
                     <label className="form-label">Assign Employees</label>
 
                     <input
@@ -639,6 +661,8 @@ export default function CreateTaskPage() {
                         Close list
                     </button>
                 </div>
+                )}
+                
 
                 {/* SUBTASK SECTION */}
                 <div className="mb-4 mt-4 p-3 border rounded">
@@ -669,7 +693,22 @@ export default function CreateTaskPage() {
                             >
                                 <div className="d-flex justify-content-between align-items-center mb-2">
 
-                                    <strong>Subtask {index + 1}</strong>
+<strong>Subtask {index + 1}</strong>
+
+<select
+    className="form-select form-select-sm"
+    style={{ maxWidth: "140px" }}
+    value={subtask.priority || "Medium"}
+    disabled={submitting}
+    onChange={(event) =>
+        updateSubtask(index, "priority", event.target.value)
+    }
+>
+    <option value="Low">Low</option>
+    <option value="Medium">Medium</option>
+    <option value="High">High</option>
+    <option value="Urgent">Urgent</option>
+</select>
 
                                     <div className="d-flex gap-2">
 

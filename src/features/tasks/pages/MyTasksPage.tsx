@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getMyTasks, deleteTask } from "../api/tasks.api";
 import { usePermissions } from "../../../hooks/usePermissions";
+import ConfirmDialog from "../../../components/common/ConfirmDialog/ConfirmDialog";
 
 import type {
     Task,
@@ -16,6 +17,7 @@ import "../styles/tasks-common.css";
 export default function MyTasksPage() {
 
     const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null);
+    const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
 
     const navigate = useNavigate();
     const { hasPermission } = usePermissions(undefined, true);
@@ -130,19 +132,28 @@ export default function MyTasksPage() {
                 return "";
         }
     };
-
     const handleDeleteTask = async (taskId: number) => {
-        const confirmed = window.confirm(
-            "Are you sure you want to delete this task?"
-        );
-
-        if (!confirmed) return;
+        if (deletingTaskId !== null) return;
 
         try {
             setDeletingTaskId(taskId);
+            setError("");
+
             await deleteTask(taskId);
-            await loadTasks();
+
+            // Remove task after successful API response
+            setTasks((previousTasks) =>
+                previousTasks.filter(
+                    (task) => Number(task.id) !== Number(taskId)
+                )
+            );
+
+            // Close confirmation popup after successful deletion
+            setTaskToDelete(null);
+
         } catch (err: any) {
+            console.error("DELETE API ERROR:", err);
+
             alert(
                 err?.response?.data?.message ||
                 err?.message ||
@@ -331,11 +342,11 @@ export default function MyTasksPage() {
                                         <td>
                                             <div className="my-task-title">
                                                 <strong>{task.title}</strong>
-{task.description && (
-    <small>
-        <strong>Notes:</strong> {task.description}
-    </small>
-)}
+                                                {task.description && (
+                                                    <small>
+                                                        <strong>Notes:</strong> {task.description}
+                                                    </small>
+                                                )}
                                             </div>
                                         </td>
 
@@ -379,37 +390,47 @@ export default function MyTasksPage() {
                                                     .join(", ") || "Unassigned"
                                                 : "Unassigned"}
                                         </td>
-                                        <td>
-                                            <div className="my-task-actions">
+<td>
+    <div className="my-task-actions">
 
-                                                {(
-    hasPermission("tasks.update") ||
-    hasPermission("tasks.update_assigned")
-) && (
-                                                    <button
-                                                        type="button"
-                                                        className="my-task-edit-btn"
-                                                        onClick={() => navigate(`/tasks/${task.id}/edit`)}
-                                                    >
-                                                        <i className="bi bi-pencil-square" />
-                                                        Edit
-                                                    </button>
-                                                )}
+        {/* VIEW BUTTON */}
+        <button
+            type="button"
+            className="my-task-edit-btn"
+            onClick={() => navigate(`/tasks/${task.id}`)}
+        >
+            <i className="bi bi-eye" />
+            View
+        </button>
 
-                                                {hasPermission("tasks.delete") && (
-                                                    <button
-                                                        type="button"
-                                                        className="my-task-delete-btn"
-                                                        disabled={deletingTaskId === task.id}
-                                                        onClick={() => handleDeleteTask(task.id)}
-                                                    >
-                                                        <i className="bi bi-trash" />
-                                                        {deletingTaskId === task.id ? "Deleting..." : "Delete"}
-                                                    </button>
-                                                )}
+        {/* EDIT BUTTON */}
+        {(hasPermission("tasks.update") ||
+            hasPermission("tasks.update_assigned")) && (
+            <button
+                type="button"
+                className="my-task-edit-btn"
+                onClick={() => navigate(`/tasks/${task.id}/edit`)}
+            >
+                <i className="bi bi-pencil-square" />
+                Edit
+            </button>
+        )}
 
-                                            </div>
-                                        </td>
+        {/* DELETE BUTTON */}
+        {hasPermission("tasks.delete") && (
+            <button
+                type="button"
+                className="my-task-delete-btn"
+                disabled={deletingTaskId === task.id}
+                onClick={() => setTaskToDelete(task)}
+            >
+                <i className="bi bi-trash" />
+                Delete
+            </button>
+        )}
+
+    </div>
+</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -417,6 +438,24 @@ export default function MyTasksPage() {
                     </div>
                 )}
             </div>
+            <ConfirmDialog
+                open={taskToDelete !== null}
+                title="Delete Task?"
+                message="Are you sure you want to delete this task?"
+                itemName={taskToDelete?.title || ""}
+                confirmText="Confirm"
+                loading={deletingTaskId !== null}
+                onConfirm={() => {
+                    if (taskToDelete) {
+                        void handleDeleteTask(taskToDelete.id);
+                    }
+                }}
+                onCancel={() => {
+                    if (deletingTaskId === null) {
+                        setTaskToDelete(null);
+                    }
+                }}
+            />
         </div>
     );
 }

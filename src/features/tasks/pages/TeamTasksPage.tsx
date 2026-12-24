@@ -1,8 +1,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { getTeamTasks } from "../api/tasks.api";
+import { getTeamTasks, deleteTask } from "../api/tasks.api";
 import { usePermissions } from "../../../hooks/usePermissions";
+import ConfirmDialog from "../../../components/common/ConfirmDialog/ConfirmDialog";
+
 import type {
     Task,
     TaskFilters,
@@ -19,11 +21,13 @@ export default function TeamTasksPage() {
     const [tasks, setTasks] = useState<Task[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+    const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null);
 
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState<TaskStatus | "">("");
     const [priority, setPriority] = useState<TaskPriority | "">("");
     const [employeeId, setEmployeeId] = useState("");
+    const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
 
     const loadTasks = useCallback(async () => {
         try {
@@ -49,6 +53,37 @@ export default function TeamTasksPage() {
             setLoading(false);
         }
     }, [search, status, priority]);
+
+    const handleDeleteTask = async (taskId: number) => {
+        if (deletingTaskId !== null) return;
+
+        try {
+            setDeletingTaskId(taskId);
+            setError("");
+
+            await deleteTask(taskId);
+
+            // Remove deleted task from UI
+            setTasks((previousTasks) =>
+                previousTasks.filter(
+                    (task) => Number(task.id) !== Number(taskId)
+                )
+            );
+
+            setTaskToDelete(null);
+
+        } catch (err: any) {
+            console.error("TEAM TASK DELETE ERROR:", err);
+
+            setError(
+                err?.response?.data?.message ||
+                err?.message ||
+                "Unable to delete team task."
+            );
+        } finally {
+            setDeletingTaskId(null);
+        }
+    };
 
     useEffect(() => {
         const timeout = window.setTimeout(() => {
@@ -337,7 +372,8 @@ export default function TeamTasksPage() {
                             <thead>
                                 <tr>
                                     <th>Task</th>
-                                    <th>Assigned Employees</th>
+                                    <th>Assigned By</th>
+                                    <th>Assigned To</th>
                                     <th>Priority</th>
                                     <th>Status</th>
                                     <th>Due Date</th>
@@ -360,6 +396,24 @@ export default function TeamTasksPage() {
                                             </div>
                                         </td>
 
+
+                                        {/* ASSIGNED BY */}
+                                        <td>
+                                            {task.assignees?.length
+                                                ? Array.from(
+                                                    new Set(
+                                                        task.assignees.map(
+                                                            (assignee) =>
+                                                                assignee.assigned_by_name ||
+                                                                task.creator_name ||
+                                                                "Unknown"
+                                                        )
+                                                    )
+                                                ).join(", ")
+                                                : task.creator_name || "—"}
+                                        </td>
+
+                                        {/* ASSIGNED TO */}
                                         <td>
                                             {task.assignees?.length
                                                 ? task.assignees
@@ -371,6 +425,7 @@ export default function TeamTasksPage() {
                                                     .join(", ")
                                                 : "Unassigned"}
                                         </td>
+
 
                                         <td>
                                             <span
@@ -405,18 +460,54 @@ export default function TeamTasksPage() {
                                                 </small>
                                             )}
                                         </td>
-
                                         <td>
-                                            {hasAnyPermission(["tasks.read", "tasks.team.read"]) && <button
-                                                type="button"
-                                                className="team-task-view-btn"
-                                                onClick={() =>
-                                                    navigate(`/tasks/${task.id}`)
-                                                }
-                                            >
-                                                View
-                                            </button>}
+                                            <div className="my-task-actions">
+                                                {hasAnyPermission(["tasks.read", "tasks.team.read"]) && (
+                                                    <button
+                                                        type="button"
+                                                        className="team-task-view-btn"
+                                                        onClick={() =>
+                                                            navigate(`/tasks/${task.id}`, {
+                                                                state: { from: "team" },
+                                                            })
+                                                        }
+                                                    >
+                                                        <i className="bi bi-eye" />
+                                                        View
+                                                    </button>
+                                                )}
+
+                                                {hasAnyPermission([
+                                                    "tasks.update",
+                                                    "tasks.update_assigned"
+                                                ]) && (
+                                                        <button
+                                                            type="button"
+                                                            className="my-task-edit-btn"
+                                                            onClick={() => navigate(`/tasks/${task.id}/edit`)}
+                                                        >
+                                                            <i className="bi bi-pencil-square" />
+                                                            Edit
+                                                        </button>
+                                                    )}
+
+                                                {hasPermission("tasks.delete") && (
+                                                    <button
+                                                        type="button"
+                                                        className="my-task-delete-btn"
+                                                        disabled={deletingTaskId === task.id}
+                                                        onClick={() => setTaskToDelete(task)}
+                                                    >
+                                                        <i className="bi bi-trash" />
+                                                        {deletingTaskId === task.id ? "Deleting..." : "Delete"}
+                                                    </button>
+                                                )}
+
+
+
+                                            </div>
                                         </td>
+
                                     </tr>
                                 ))}
                             </tbody>
@@ -424,6 +515,24 @@ export default function TeamTasksPage() {
                     </div>
                 )}
             </div>
+            <ConfirmDialog
+                open={taskToDelete !== null}
+                title="Delete Task?"
+                message="Are you sure you want to delete this task?"
+                itemName={taskToDelete?.title || ""}
+                confirmText="Confirm"
+                loading={deletingTaskId !== null}
+                onConfirm={() => {
+                    if (taskToDelete) {
+                        void handleDeleteTask(taskToDelete.id);
+                    }
+                }}
+                onCancel={() => {
+                    if (deletingTaskId === null) {
+                        setTaskToDelete(null);
+                    }
+                }}
+            />
         </div>
     );
 }

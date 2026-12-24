@@ -31,12 +31,21 @@ export type TaskReviewStatus =
 
 export type TaskReviewAction = "approved" | "sent_back";
 
+
 export interface TaskAssignee {
     id?: number;
     task_id?: number;
+
     employee_id: number;
     employee_name?: string;
+    employee_code?: string;
+
     user_id?: number;
+
+    assigned_by?: number;
+    assigned_by_name?: string;
+    assigned_at?: string;
+
     is_active?: boolean;
 }
 
@@ -46,10 +55,16 @@ export interface TaskSubtask {
     title: string;
     description?: string | null;
     sort_order?: number;
+
+    priority: TaskPriority;
+    status: TaskStatus;
+
     is_completed: boolean;
     is_required: boolean;
+
     completed_by?: number | null;
     completed_at?: string | null;
+
     created_at?: string;
     updated_at?: string;
 }
@@ -125,6 +140,7 @@ export interface CreateTaskSubtaskPayload {
     id?: number;
     title: string;
     description?: string;
+    priority?: TaskPriority;
     is_required?: boolean;
     sort_order?: number;
 }
@@ -132,6 +148,8 @@ export interface CreateTaskSubtaskPayload {
 export interface UpdateTaskSubtaskPayload {
     title?: string;
     description?: string | null;
+    priority?: TaskPriority;
+    status?: TaskStatus;
     is_completed?: boolean;
     is_required?: boolean;
     sort_order?: number;
