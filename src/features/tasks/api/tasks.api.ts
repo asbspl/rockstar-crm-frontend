@@ -15,6 +15,7 @@ import type {
     CreateTaskListPayload,
     CreateTaskSubtaskPayload,
     UpdateTaskSubtaskPayload,
+    TaskAttachment,
 } from "../types/tasks.types";
 
 const BASE_URL = "api/tasks";
@@ -193,17 +194,6 @@ export const deleteTaskSubtask = async (
 // ATTACHMENTS
 // ================================
 
-export interface TaskAttachment {
-    id: number;
-    task_id: number;
-    original_file_name: string;
-    stored_file_name: string;
-    file_path: string;
-    mime_type?: string | null;
-    file_size?: number;
-    uploaded_by?: number;
-    created_at?: string;
-}
 
 export const getTaskAttachments = async (
     taskId: number

@@ -29,6 +29,14 @@ export default function TeamTasksPage() {
     const [employeeId, setEmployeeId] = useState("");
     const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
 
+const normalizeStatus = (value: unknown): string => {
+    return String(value ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[_-]+/g, " ")
+        .replace(/\s+/g, " ");
+};
+
     const loadTasks = useCallback(async () => {
         try {
             setLoading(true);
@@ -40,7 +48,11 @@ export default function TeamTasksPage() {
                 priority: priority || undefined,
             };
 
-            const response = await getTeamTasks(filters);
+const response = await getTeamTasks(filters);
+
+setTasks(Array.isArray(response) ? response : []);
+
+setTasks(Array.isArray(response) ? response : []);
 
             setTasks(Array.isArray(response) ? response : []);
         } catch (err: any) {
@@ -124,41 +136,55 @@ export default function TeamTasksPage() {
         );
     }, [tasks, employeeId]);
 
-    const stats = useMemo(() => ({
+const stats = useMemo(() => {
+    const getCount = (expectedStatus: string) => {
+        return filteredTasks.filter((task) => {
+            const actualStatus = normalizeStatus(task.status);
+
+            return actualStatus === normalizeStatus(expectedStatus);
+        }).length;
+    };
+
+    return {
         total: filteredTasks.length,
-        pending: filteredTasks.filter(
-            (task) => task.status === "To Do"
-        ).length,
-        inProgress: filteredTasks.filter(
-            (task) => task.status === "In Progress"
-        ).length,
-        completed: filteredTasks.filter(
-            (task) => task.status === "Completed"
-        ).length,
+        pending: getCount("To Do"),
+        inProgress: getCount("In Progress"),
+        completed: getCount("Completed"),
         overdue: filteredTasks.filter((task) => {
+            const taskStatus = normalizeStatus(task.status);
+
             if (
                 !task.due_date ||
-                task.status === "Completed" ||
-                task.status === "Cancelled"
+                taskStatus === "completed" ||
+                taskStatus === "cancelled"
             ) {
                 return false;
             }
 
             return new Date(task.due_date).getTime() < Date.now();
         }).length,
-    }), [filteredTasks]);
-
-    const isOverdue = (task: Task) => {
-        if (
-            !task.due_date ||
-            task.status === "Completed" ||
-            task.status === "Cancelled"
-        ) {
-            return false;
-        }
-
-        return new Date(task.due_date).getTime() < Date.now();
     };
+}, [filteredTasks]);
+
+const isOverdue = (task: Task) => {
+    const taskStatus = normalizeStatus(task.status);
+
+    if (
+        !task.due_date ||
+        taskStatus === "completed" ||
+        taskStatus === "cancelled"
+    ) {
+        return false;
+    }
+
+    const dueDate = new Date(task.due_date);
+
+    if (Number.isNaN(dueDate.getTime())) {
+        return false;
+    }
+
+    return dueDate.getTime() < Date.now();
+};
 
     const formatDate = (date?: string | null) => {
         if (!date) return "-";
@@ -174,22 +200,27 @@ export default function TeamTasksPage() {
         });
     };
 
-    const getStatusClass = (value: TaskStatus) => {
-        switch (value) {
-            case "To Do":
-                return "team-status-todo";
-            case "In Progress":
-                return "team-status-progress";
-            case "Completed":
-                return "team-status-completed";
-            case "Cancelled":
-                return "team-status-cancelled";
-            case "On Hold":
-                return "team-status-hold";
-            default:
-                return "";
-        }
-    };
+const getStatusClass = (value: TaskStatus) => {
+    switch (normalizeStatus(value)) {
+        case "to do":
+            return "team-status-todo";
+
+        case "in progress":
+            return "team-status-progress";
+
+        case "completed":
+            return "team-status-completed";
+
+        case "cancelled":
+            return "team-status-cancelled";
+
+        case "on hold":
+            return "team-status-hold";
+
+        default:
+            return "";
+    }
+};
 
     const getPriorityClass = (value: TaskPriority) => {
         switch (value) {

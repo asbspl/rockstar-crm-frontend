@@ -1,6 +1,5 @@
-
 import { useEffect, useRef, useState, type FormEvent, type ChangeEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useLocation } from "react-router-dom";
 
 import {
     createTask,
@@ -14,7 +13,6 @@ import {
     updateTaskSubtask,
     deleteTaskSubtask,
     type TaskEmployeeOption,
-    type TaskAttachment,
 } from "../api/tasks.api";
 
 import { usePermissions } from "../../../hooks/usePermissions";
@@ -24,12 +22,50 @@ import type {
     TaskPriority,
     TaskVisibility,
     CreateTaskSubtaskPayload,
+    TaskAttachment,
 } from "../types/tasks.types";
 
 import "../styles/tasks-common.css";
 
+// Convert API timestamp to datetime-local input format
+const toDateTimeLocal = (value: string | null | undefined): string => {
+    if (!value) return "";
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) return "";
+
+    const pad = (num: number) => String(num).padStart(2, "0");
+
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+        date.getDate()
+    )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+// Convert local datetime input to UTC ISO timestamp.
+// ISO timestamp will preserve the browser's local timezone conversion.
+const toApiTimestamp = (value: string): string | null => {
+    if (!value) return null;
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+        throw new Error("Please enter a valid date and time.");
+    }
+
+    return date.toISOString();
+};
+
 export default function CreateTaskPage() {
     const navigate = useNavigate();
+    const location = useLocation();
+
+    const backPath = location.state?.from || "/tasks";
+
+    const backLabel =
+        backPath.includes("team")
+            ? "Back to Team Tasks"
+            : "Back to My Tasks";
     const { taskId } = useParams();
 
     const isEditMode = Boolean(taskId);
@@ -63,24 +99,32 @@ export default function CreateTaskPage() {
     const [loading, setLoading] = useState(isEditMode);
     const [error, setError] = useState("");
 
-    const canCreate = hasPermission("tasks.create");
-    const canUpdate =
-        hasPermission("tasks.update") ||
-        hasPermission("tasks.update_assigned");
+const canCreate = hasPermission("tasks.create");
+
+const canUpdate =
+    hasPermission("tasks.update") ||
+    hasPermission("tasks.update_assigned");
+
+const canAssign = hasPermission("tasks.assign");
 
     // LOAD EMPLOYEES
-    useEffect(() => {
-        const loadEmployees = async () => {
-            try {
-                const data = await getTaskEmployeeOptions();
-                setEmployees(data);
-            } catch (err) {
-                console.error("Unable to load employees:", err);
-            }
-        };
+useEffect(() => {
+    if (!canAssign) {
+        setEmployees([]);
+        return;
+    }
 
-        void loadEmployees();
-    }, []);
+    const loadEmployees = async () => {
+        try {
+            const data = await getTaskEmployeeOptions();
+            setEmployees(data);
+        } catch (err) {
+            console.error("Unable to load employees:", err);
+        }
+    };
+
+    void loadEmployees();
+}, [canAssign]);
 
     // LOAD EXISTING TASK IN EDIT MODE
     useEffect(() => {
@@ -106,24 +150,28 @@ export default function CreateTaskPage() {
                 setDescription(task.description || "");
                 setPriority(task.priority || "Medium");
                 setVisibility(
-    String(task.visibility).toLowerCase() === "private"
-        ? "Private"
-        : "Team"
-);
-                setStartDate(task.start_date?.slice(0, 10) || "");
-                setDueDate(task.due_date?.slice(0, 10) || "");
-
-                setSelectedAssigneeIds(
-                    (task.assignees || [])
-                        .filter((assignee) => assignee.is_active !== false)
-                        .map((assignee) => Number(assignee.employee_id))
+                    String(task.visibility).toLowerCase() === "private"
+                        ? "Private"
+                        : "Team"
                 );
+setStartDate(toDateTimeLocal(task.start_date));
+setDueDate(toDateTimeLocal(task.due_date));
 
-const existingSubtasks = task.subtasks || [];
+if (String(task.visibility).toLowerCase() === "private") {
+    setSelectedAssigneeIds([]);
+} else {
+    setSelectedAssigneeIds(
+        (task.assignees || [])
+            .filter((assignee) => assignee.is_active !== false)
+            .map((assignee) => Number(assignee.employee_id))
+    );
+}
 
-initialSubtaskIdsRef.current = existingSubtasks
-    .map((item) => Number(item.id))
-    .filter((id) => Number.isInteger(id) && id > 0);
+                const existingSubtasks = task.subtasks || [];
+
+                initialSubtaskIdsRef.current = existingSubtasks
+                    .map((item) => Number(item.id))
+                    .filter((id) => Number.isInteger(id) && id > 0);
 
 setSubtasks(
     existingSubtasks.map((item, index) => ({
@@ -131,12 +179,11 @@ setSubtasks(
         title: item.title || "",
         is_required: item.is_required ?? false,
         sort_order: item.sort_order ?? index + 1,
-        priority: item.priority || "Medium",
     }))
 );
 
-const attachments = await getTaskAttachments(numericTaskId);
-setExistingAttachments(attachments);
+                const attachments = await getTaskAttachments(numericTaskId);
+                setExistingAttachments(attachments);
 
             } catch (err: any) {
                 setError(
@@ -153,23 +200,22 @@ setExistingAttachments(attachments);
     }, [isEditMode, numericTaskId]);
 
     // ADD SUBTASK
-// ADD SUBTASK
-const addSubtask = () => {
-    setSubtasks((previous) => {
-        const newSubtask: CreateTaskSubtaskPayload = {
-            title: "",
-            is_required: false,
-            sort_order: previous.length + 1,
-            priority: "Medium",
-        };
-
-        const next = [...previous, newSubtask];
-
-        setEditingSubtaskIndex(next.length - 1);
-
-        return next;
-    });
+    // ADD SUBTASK
+    const addSubtask = () => {
+        setSubtasks((previous) => {
+const newSubtask: CreateTaskSubtaskPayload = {
+    title: "",
+    is_required: false,
+    sort_order: previous.length + 1,
 };
+
+            const next = [...previous, newSubtask];
+
+            setEditingSubtaskIndex(next.length - 1);
+
+            return next;
+        });
+    };
 
     // UPDATE SUBTASK
     const updateSubtask = (
@@ -293,7 +339,23 @@ const addSubtask = () => {
             return;
         }
         if (subtasks.some((item) => !item.title.trim())) {
-    setError("Please enter a title for every subtask or delete the empty subtask.");
+            setError("Please enter a title for every subtask or delete the empty subtask.");
+            return;
+        }
+        if (
+    (startDate && Number.isNaN(new Date(startDate).getTime())) ||
+    (dueDate && Number.isNaN(new Date(dueDate).getTime()))
+) {
+    setError("Please enter valid Start Date & Time and Due Date & Time.");
+    return;
+}
+
+if (
+    startDate &&
+    dueDate &&
+    new Date(dueDate).getTime() < new Date(startDate).getTime()
+) {
+    setError("Due Date & Time cannot be earlier than Start Date & Time.");
     return;
 }
 
@@ -306,23 +368,31 @@ const addSubtask = () => {
                 sort_order: index + 1,
             }));
 
-        const payload: CreateTaskPayload = {
-            title: title.trim(),
-            description: description.trim() || undefined,
-            priority,
-            visibility,
-            start_date: startDate || null,
-            due_date: dueDate || null,
-            assignee_ids: selectedAssigneeIds,
-            ...(isEditMode ? {} : {
-                subtasks: validSubtasks.map((item) => ({
-                    title: item.title,
-                    is_required: item.is_required,
-                    sort_order: item.sort_order,
-                    priority: item.priority || "Medium",
-                })),
-            }),
-        };
+const payload: CreateTaskPayload = {
+    title: title.trim(),
+    description: description.trim() || undefined,
+    priority,
+    visibility,
+
+    start_date: toApiTimestamp(startDate),
+    due_date: toApiTimestamp(dueDate),
+
+    ...(visibility === "Private"
+        ? { assignee_ids: [] }
+        : canAssign
+            ? { assignee_ids: selectedAssigneeIds }
+            : {}),
+
+    ...(isEditMode
+        ? {}
+        : {
+            subtasks: validSubtasks.map((item) => ({
+                title: item.title,
+                is_required: item.is_required,
+                sort_order: item.sort_order,
+            })),
+        }),
+};
 
         try {
             setSubmitting(true);
@@ -343,10 +413,9 @@ const addSubtask = () => {
                         await updateTaskSubtask(
                             numericTaskId,
                             item.id,
-{
+        {
     title: item.title,
     sort_order: item.sort_order,
-    priority: item.priority || "Medium",
     is_required: item.is_required ?? false,
 }
                         );
@@ -358,7 +427,6 @@ const addSubtask = () => {
                                 title: item.title,
                                 is_required: item.is_required,
                                 sort_order: item.sort_order,
-                                priority: item.priority || "Medium",
                             }
                         );
                     }
@@ -385,6 +453,7 @@ const addSubtask = () => {
                         "Task was created, but task ID was not returned."
                     );
                 }
+                
             }
 
             // UPLOAD ATTACHMENTS
@@ -392,7 +461,7 @@ const addSubtask = () => {
                 await uploadTaskAttachment(savedTaskId, file);
             }
 
-            navigate("/tasks", { replace: true });
+            navigate(backPath, { replace: true });
 
         } catch (err: any) {
             setError(
@@ -432,7 +501,7 @@ const addSubtask = () => {
     return (
         <div className="my-tasks-page">
 
-            <div className="my-tasks-header">
+            <div className="my-tasks-header d-flex justify-content-between align-items-start">
                 <div>
                     <h1>{isEditMode ? "Edit Task" : "Create Task"}</h1>
                     <p>
@@ -441,6 +510,15 @@ const addSubtask = () => {
                             : "Create and assign a new task."}
                     </p>
                 </div>
+
+                <button
+                    type="button"
+                    className="my-tasks-create-btn"
+                    onClick={() => navigate(backPath)}
+                    disabled={submitting}
+                >
+                    {backLabel}
+                </button>
             </div>
 
             {error && (
@@ -490,179 +568,186 @@ const addSubtask = () => {
                         id="task-visibility"
                         className="form-select"
                         value={visibility}
-onChange={(event) => {
-    const value = event.target.value as TaskVisibility;
+                        onChange={(event) => {
+                            const value = event.target.value as TaskVisibility;
 
-    setVisibility(value);
+                            setVisibility(value);
 
-    if (value === "Private") {
-        setSelectedAssigneeIds([]);
-        setEmployeeSearch("");
-        setEmployeeDropdownOpen(false);
-    }
-}}
+                            if (value === "Private") {
+                                setSelectedAssigneeIds([]);
+                                setEmployeeSearch("");
+                                setEmployeeDropdownOpen(false);
+                            }
+                        }}
                     >
                         <option value="Team">Team</option>
                         <option value="Private">Private</option>
                     </select>
                 </div>
 
-                {/* START DATE */}
-                <div className="mb-3">
-                    <label htmlFor="task-start-date">Start Date</label>
-                    <input
-                        id="task-start-date"
-                        type="date"
-                        className="form-control"
-                        value={startDate}
-                        onChange={(event) => setStartDate(event.target.value)}
-                    />
-                </div>
+{/* START DATE & TIME */}
+<div className="mb-3">
+    <label htmlFor="task-start-date">
+        Start Date & Time
+    </label>
 
-                {/* DUE DATE */}
-                <div className="mb-3">
-                    <label htmlFor="task-due-date">Due Date</label>
-                    <input
-                        id="task-due-date"
-                        type="date"
-                        className="form-control"
-                        value={dueDate}
-                        onChange={(event) => setDueDate(event.target.value)}
-                    />
-                </div>
+    <input
+        id="task-start-date"
+        type="datetime-local"
+        className="form-control"
+        value={startDate}
+        onChange={(event) => setStartDate(event.target.value)}
+    />
+</div>
 
-{/* EMPLOYEE ASSIGNMENT */}
-{visibility === "Team" && (
-    <div
-        className="mb-3 position-relative"
-        ref={employeeDropdownRef}
-    >
-                    <label className="form-label">Assign Employees</label>
+{/* DUE DATE & TIME */}
+<div className="mb-3">
+    <label htmlFor="task-due-date">
+        Due Date & Time
+    </label>
 
-                    <input
-                        type="text"
-                        className="form-control"
-                        placeholder="Search employee name..."
-                        value={employeeSearch}
-                        onFocus={() => setEmployeeDropdownOpen(true)}
-                        onChange={(event) => {
-                            setEmployeeSearch(event.target.value);
-                            setEmployeeDropdownOpen(true);
-                        }}
-                    />
+    <input
+        id="task-due-date"
+        type="datetime-local"
+        className="form-control"
+        value={dueDate}
+        min={startDate || undefined}
+        onChange={(event) => setDueDate(event.target.value)}
+    />
+</div>
 
-                    {employeeDropdownOpen && (
-                        <div
-                            className="border rounded bg-white mt-1"
-                            style={{
-                                maxHeight: "220px",
-                                overflowY: "auto",
-                                position: "absolute",
-                                top: "100%",
-                                left: 0,
-                                zIndex: 1000,
-                                width: "100%",
-                            }}
-                        >
-                            {employees
-                                .filter((employee) =>
-                                    employee.employee_name.toLowerCase().includes(
-                                        employeeSearch.toLowerCase()
-                                    ) ||
-                                    String(employee.employee_code || "")
-                                        .toLowerCase()
-                                        .includes(employeeSearch.toLowerCase())
-                                )
-                                .map((employee) => {
-                                    const id = Number(employee.id);
-                                    const checked = selectedAssigneeIds.includes(id);
-
-                                    return (
-                                        <label
-                                            key={id}
-                                            className="d-flex align-items-center gap-2 px-3 py-2"
-                                            style={{
-                                                cursor: "pointer",
-                                                borderBottom: "1px solid #eee",
-                                            }}
-                                        >
-                                            <input
-                                                type="checkbox"
-                                                checked={checked}
-                                                onChange={() => {
-                                                    setSelectedAssigneeIds((previous) =>
-                                                        checked
-                                                            ? previous.filter(
-                                                                (item) => item !== id
-                                                            )
-                                                            : [...previous, id]
-                                                    );
-                                                }}
-                                            />
-
-                                            {employee.employee_name}
-
-                                            {employee.employee_code
-                                                ? ` (${employee.employee_code})`
-                                                : ""}
-                                        </label>
-                                    );
-                                })}
-
-                            {employees.length > 0 &&
-                                !employees.some((employee) =>
-                                    employee.employee_name
-                                        .toLowerCase()
-                                        .includes(employeeSearch.toLowerCase()) ||
-                                    String(employee.employee_code || "")
-                                        .toLowerCase()
-                                        .includes(employeeSearch.toLowerCase())
-                                ) && (
-                                    <div className="p-3 text-muted">
-                                        No matching employees found.
-                                    </div>
-                                )}
-                        </div>
-                    )}
-
-                    <div className="mt-2 d-flex flex-wrap gap-2">
-                        {selectedAssigneeIds.map((id) => {
-                            const employee = employees.find(
-                                (item) => Number(item.id) === id
-                            );
-
-                            return (
-                                <span
-                                    key={id}
-                                    className="badge bg-primary p-2"
-                                >
-                                    {employee?.employee_name || `Employee ${id}`}
-
-                                    <button
-                                        type="button"
-                                        className="btn-close btn-close-white ms-2"
-                                        style={{ fontSize: "9px" }}
-                                        onClick={() =>
-                                            setSelectedAssigneeIds((previous) =>
-                                                previous.filter((item) => item !== id)
-                                            )
-                                        }
-                                    />
-                                </span>
-                            );
-                        })}
-                    </div>
-
-                    <button
-                        type="button"
-                        className="btn btn-sm btn-link px-0"
-                        onClick={() => setEmployeeDropdownOpen(false)}
+                {/* EMPLOYEE ASSIGNMENT */}
+{visibility === "Team" && canAssign && (
+                    <div
+                        className="mb-3 position-relative"
+                        ref={employeeDropdownRef}
                     >
-                        Close list
-                    </button>
-                </div>
+                        <label className="form-label">Assign Employees</label>
+
+                        <input
+                            type="text"
+                            className="form-control"
+                            placeholder="Search employee name..."
+                            value={employeeSearch}
+                            onFocus={() => setEmployeeDropdownOpen(true)}
+                            onChange={(event) => {
+                                setEmployeeSearch(event.target.value);
+                                setEmployeeDropdownOpen(true);
+                            }}
+                        />
+
+                        {employeeDropdownOpen && (
+                            <div
+                                className="border rounded bg-white mt-1"
+                                style={{
+                                    maxHeight: "220px",
+                                    overflowY: "auto",
+                                    position: "absolute",
+                                    top: "100%",
+                                    left: 0,
+                                    zIndex: 1000,
+                                    width: "100%",
+                                }}
+                            >
+                                {employees
+                                    .filter((employee) =>
+                                        employee.employee_name.toLowerCase().includes(
+                                            employeeSearch.toLowerCase()
+                                        ) ||
+                                        String(employee.employee_code || "")
+                                            .toLowerCase()
+                                            .includes(employeeSearch.toLowerCase())
+                                    )
+                                    .map((employee) => {
+                                        const id = Number(employee.id);
+                                        const checked = selectedAssigneeIds.includes(id);
+
+                                        return (
+                                            <label
+                                                key={id}
+                                                className="d-flex align-items-center gap-2 px-3 py-2"
+                                                style={{
+                                                    cursor: "pointer",
+                                                    borderBottom: "1px solid #eee",
+                                                }}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={() => {
+                                                        setSelectedAssigneeIds((previous) =>
+                                                            checked
+                                                                ? previous.filter(
+                                                                    (item) => item !== id
+                                                                )
+                                                                : [...previous, id]
+                                                        );
+                                                    }}
+                                                />
+
+                                                {employee.employee_name}
+
+                                                {employee.employee_code
+                                                    ? ` (${employee.employee_code})`
+                                                    : ""}
+                                            </label>
+                                        );
+                                    })}
+
+                                {employees.length > 0 &&
+                                    !employees.some((employee) =>
+                                        employee.employee_name
+                                            .toLowerCase()
+                                            .includes(employeeSearch.toLowerCase()) ||
+                                        String(employee.employee_code || "")
+                                            .toLowerCase()
+                                            .includes(employeeSearch.toLowerCase())
+                                    ) && (
+                                        <div className="p-3 text-muted">
+                                            No matching employees found.
+                                        </div>
+                                    )}
+                            </div>
+                        )}
+
+                        <div className="mt-2 d-flex flex-wrap gap-2">
+                            {selectedAssigneeIds.map((id) => {
+                                const employee = employees.find(
+                                    (item) => Number(item.id) === id
+                                );
+
+                                return (
+                                    <span
+                                        key={id}
+                                        className="badge bg-primary p-2"
+                                    >
+                                        {employee?.employee_name || `Employee ${id}`}
+
+                                        <button
+                                            type="button"
+                                            className="btn-close btn-close-white ms-2"
+                                            style={{ fontSize: "9px" }}
+                                            onClick={() =>
+                                                setSelectedAssigneeIds((previous) =>
+                                                    previous.filter((item) => item !== id)
+                                                )
+                                            }
+                                        />
+                                    </span>
+                                );
+                            })}
+                        </div>
+
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-link px-0"
+                            onClick={() => setEmployeeDropdownOpen(false)}
+                        >
+                            Close list
+                        </button>
+                    </div>
                 )}
-                
+
 
                 {/* SUBTASK SECTION */}
                 <div className="mb-4 mt-4 p-3 border rounded">
@@ -693,22 +778,8 @@ onChange={(event) => {
                             >
                                 <div className="d-flex justify-content-between align-items-center mb-2">
 
-<strong>Subtask {index + 1}</strong>
+                                    <strong>Subtask {index + 1}</strong>
 
-<select
-    className="form-select form-select-sm"
-    style={{ maxWidth: "140px" }}
-    value={subtask.priority || "Medium"}
-    disabled={submitting}
-    onChange={(event) =>
-        updateSubtask(index, "priority", event.target.value)
-    }
->
-    <option value="Low">Low</option>
-    <option value="Medium">Medium</option>
-    <option value="High">High</option>
-    <option value="Urgent">Urgent</option>
-</select>
 
                                     <div className="d-flex gap-2">
 
@@ -896,7 +967,7 @@ onChange={(event) => {
                 <button
                     type="button"
                     className="btn btn-secondary ms-2"
-                    onClick={() => navigate("/tasks")}
+                    onClick={() => navigate(backPath)}
                     disabled={submitting}
                 >
                     Cancel

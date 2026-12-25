@@ -1433,3 +1433,29 @@ button:disabled {
 .team-task-view-btn .bi-eye{
     padding: 0px 3px 0px 0px !important;
 }
+
+/* In Progress Stat Card */
+.team-task-stat-card.progress, .task-report-card.progress  {
+    background: #ffffff;
+    /* border: 1px solid #bfdbfe; */
+    /* border-left: 4px solid #2563eb; */
+    border-radius: 10px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    min-height: 100px;
+    transition: all 0.2s ease;
+}
+
+.team-task-stat-card.progress span , .task-report-card.progress span {
+    color: #78859a;
+}
+
+.team-task-stat-card.progress strong, .task-report-card.progress strong {
+    color: #737cd0;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.2;
+}

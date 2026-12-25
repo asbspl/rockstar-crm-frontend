@@ -28,6 +28,13 @@ export default function MyTasksPage() {
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState<TaskStatus | "">("");
     const [priority, setPriority] = useState<TaskPriority | "">("");
+    const normalizeStatus = (value: unknown): string => {
+    return String(value ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[_-]+/g, " ")
+        .replace(/\s+/g, " ");
+};
 
     const loadTasks = useCallback(async () => {
         try {
@@ -61,29 +68,40 @@ export default function MyTasksPage() {
         return () => window.clearTimeout(timeout);
     }, [loadTasks]);
 
-    const taskCounts = useMemo(() => {
-        return {
-            total: tasks.length,
-            pending: tasks.filter(
-                (task) => task.status === "To Do"
-            ).length,
-            inProgress: tasks.filter(
-                (task) => task.status === "In Progress"
-            ).length,
-            completed: tasks.filter(
-                (task) => task.status === "Completed"
-            ).length,
-        };
-    }, [tasks]);
-
-    const isOverdue = (task: Task) => {
-        if (!task.due_date || task.status === "Completed" ||
-            task.status === "Cancelled") {
-            return false;
-        }
-
-        return new Date(task.due_date).getTime() < Date.now();
+const taskCounts = useMemo(() => {
+    return {
+        total: tasks.length,
+        pending: tasks.filter(
+            (task) => normalizeStatus(task.status) === "to do"
+        ).length,
+        inProgress: tasks.filter(
+            (task) => normalizeStatus(task.status) === "in progress"
+        ).length,
+        completed: tasks.filter(
+            (task) => normalizeStatus(task.status) === "completed"
+        ).length,
     };
+}, [tasks]);
+
+const isOverdue = (task: Task) => {
+    const taskStatus = normalizeStatus(task.status);
+
+    if (
+        !task.due_date ||
+        taskStatus === "completed" ||
+        taskStatus === "cancelled"
+    ) {
+        return false;
+    }
+
+    const dueDate = new Date(task.due_date);
+
+    if (Number.isNaN(dueDate.getTime())) {
+        return false;
+    }
+
+    return dueDate.getTime() < Date.now();
+};
 
     const formatDate = (date?: string | null) => {
         if (!date) return "No due date";
@@ -100,23 +118,27 @@ export default function MyTasksPage() {
             year: "numeric",
         });
     };
+const getStatusClass = (taskStatus: TaskStatus) => {
+    switch (normalizeStatus(taskStatus)) {
+        case "to do":
+            return "status-todo";
 
-    const getStatusClass = (taskStatus: TaskStatus) => {
-        switch (taskStatus) {
-            case "To Do":
-                return "status-todo";
-            case "In Progress":
-                return "status-progress";
-            case "Completed":
-                return "status-completed";
-            case "Cancelled":
-                return "status-cancelled";
-            case "On Hold":
-                return "status-hold";
-            default:
-                return "";
-        }
-    };
+        case "in progress":
+            return "status-progress";
+
+        case "completed":
+            return "status-completed";
+
+        case "cancelled":
+            return "status-cancelled";
+
+        case "on hold":
+            return "status-hold";
+
+        default:
+            return "";
+    }
+};
 
     const getPriorityClass = (taskPriority: TaskPriority) => {
         switch (taskPriority) {
@@ -132,38 +154,32 @@ export default function MyTasksPage() {
                 return "";
         }
     };
-    const handleDeleteTask = async (taskId: number) => {
-        if (deletingTaskId !== null) return;
+const handleDeleteTask = async (taskId: number) => {
+    if (deletingTaskId !== null) return;
 
-        try {
-            setDeletingTaskId(taskId);
-            setError("");
+    try {
+        setDeletingTaskId(taskId);
+        setError("");
 
-            await deleteTask(taskId);
+        await deleteTask(taskId);
 
-            // Remove task after successful API response
-            setTasks((previousTasks) =>
-                previousTasks.filter(
-                    (task) => Number(task.id) !== Number(taskId)
-                )
-            );
+        setTasks((previousTasks) =>
+            previousTasks.filter(
+                (task) => Number(task.id) !== Number(taskId)
+            )
+        );
 
-            // Close confirmation popup after successful deletion
-            setTaskToDelete(null);
-
-        } catch (err: any) {
-            console.error("DELETE API ERROR:", err);
-
-            alert(
-                err?.response?.data?.message ||
-                err?.message ||
-                "Unable to delete task."
-            );
-        } finally {
-            setDeletingTaskId(null);
-        }
-    };
-
+        setTaskToDelete(null);
+    } catch (err: any) {
+        setError(
+            err?.response?.data?.message ||
+            err?.message ||
+            "Unable to delete task."
+        );
+    } finally {
+        setDeletingTaskId(null);
+    }
+};
     const openCreateTask = () => {
         navigate("/tasks/create");
     };
@@ -390,47 +406,49 @@ export default function MyTasksPage() {
                                                     .join(", ") || "Unassigned"
                                                 : "Unassigned"}
                                         </td>
-<td>
-    <div className="my-task-actions">
+                                        <td>
+                                            <div className="my-task-actions">
 
-        {/* VIEW BUTTON */}
-        <button
-            type="button"
-            className="my-task-edit-btn"
-            onClick={() => navigate(`/tasks/${task.id}`)}
-        >
-            <i className="bi bi-eye" />
-            View
-        </button>
+                                                {/* VIEW BUTTON */}
+                                   {hasPermission("tasks.read") && (
+    <button
+        type="button"
+        className="my-task-edit-btn"
+        onClick={() => navigate(`/tasks/${task.id}`)}
+    >
+        <i className="bi bi-eye" />
+        View
+    </button>
+)}
 
-        {/* EDIT BUTTON */}
-        {(hasPermission("tasks.update") ||
-            hasPermission("tasks.update_assigned")) && (
-            <button
-                type="button"
-                className="my-task-edit-btn"
-                onClick={() => navigate(`/tasks/${task.id}/edit`)}
-            >
-                <i className="bi bi-pencil-square" />
-                Edit
-            </button>
-        )}
+                                                {/* EDIT BUTTON */}
+                                                {(hasPermission("tasks.update") ||
+                                                    hasPermission("tasks.update_assigned")) && (
+                                                        <button
+                                                            type="button"
+                                                            className="my-task-edit-btn"
+                                                            onClick={() => navigate(`/tasks/${task.id}/edit`)}
+                                                        >
+                                                            <i className="bi bi-pencil-square" />
+                                                            Edit
+                                                        </button>
+                                                    )}
 
-        {/* DELETE BUTTON */}
-        {hasPermission("tasks.delete") && (
-            <button
-                type="button"
-                className="my-task-delete-btn"
-                disabled={deletingTaskId === task.id}
-                onClick={() => setTaskToDelete(task)}
-            >
-                <i className="bi bi-trash" />
-                Delete
-            </button>
-        )}
+                                                {/* DELETE BUTTON */}
+                                                {hasPermission("tasks.delete") && (
+                                                    <button
+                                                        type="button"
+                                                        className="my-task-delete-btn"
+                                                        disabled={deletingTaskId === task.id}
+                                                        onClick={() => setTaskToDelete(task)}
+                                                    >
+                                                        <i className="bi bi-trash" />
+                                                        Delete
+                                                    </button>
+                                                )}
 
-    </div>
-</td>
+                                            </div>
+                                        </td>
                                     </tr>
                                 ))}
                             </tbody>
