@@ -183,7 +183,7 @@ const loadReports = useCallback(async () => {
     } finally {
         setLoading(false);
     }
-}, [fromDate, toDate, isSuperAdmin]);
+}, [fromDate, toDate, isSuperAdmin, canReadReports]);
 
 useEffect(() => {
     if (canReadReports) {

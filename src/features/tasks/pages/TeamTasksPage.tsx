@@ -49,12 +49,8 @@ const normalizeStatus = (value: unknown): string => {
             };
 
 const response = await getTeamTasks(filters);
-
 setTasks(Array.isArray(response) ? response : []);
 
-setTasks(Array.isArray(response) ? response : []);
-
-            setTasks(Array.isArray(response) ? response : []);
         } catch (err: any) {
             setError(
                 err?.response?.data?.message ||
@@ -493,7 +489,7 @@ const getStatusClass = (value: TaskStatus) => {
                                         </td>
                                         <td>
                                             <div className="my-task-actions">
-                                                {hasAnyPermission(["tasks.read", "tasks.team.read"]) && (
+                                                {hasPermission("tasks.read") && (
                                                     <button
                                                         type="button"
                                                         className="team-task-view-btn"
