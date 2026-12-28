@@ -168,15 +168,30 @@ recordLifecycleDiagnostic(
                 error
             );
         } finally {
-            if (!serviceDestroyed) {
-                mainHandler.postDelayed(
-                    this,
-                    LOCATION_WATCHDOG_INTERVAL_MS
-                );
-            }
-        }
+    if (!serviceDestroyed) {
+
+        // Renew WakeLock if its previous timeout expired.
+        acquireTrackingWakeLock();
+
+        mainHandler.postDelayed(
+            this,
+            LOCATION_WATCHDOG_INTERVAL_MS
+        );
+    }
+}
     }
 };
+
+public static boolean isTrackingEnabled(Context context) {
+    if (context == null) return false;
+
+    SharedPreferences prefs = context.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE
+    );
+
+    return prefs.getBoolean("tracking_enabled", false);
+}
 
 
 public static void recordLifecycleDiagnostic(
@@ -240,6 +255,35 @@ public static void recordLifecycleDiagnostic(
         locationThread = new HandlerThread("FieldTrackingLocationThread");
 locationThread.start();
         queueDb = new FieldTrackingQueueDb(this);
+        SharedPreferences prefs = getSharedPreferences(
+    PREFS_NAME,
+    MODE_PRIVATE
+);
+
+lastGpsCapturedAt = prefs.getLong(
+    "gps_last_captured_at",
+    0L
+);
+
+double savedLat = Double.longBitsToDouble(
+    prefs.getLong("gps_last_latitude", Double.doubleToLongBits(0d))
+);
+
+double savedLng = Double.longBitsToDouble(
+    prefs.getLong("gps_last_longitude", Double.doubleToLongBits(0d))
+);
+
+if (lastGpsCapturedAt > 0
+        && savedLat >= -90 && savedLat <= 90
+        && savedLng >= -180 && savedLng <= 180) {
+
+    Location savedLocation = new Location("saved");
+    savedLocation.setLatitude(savedLat);
+    savedLocation.setLongitude(savedLng);
+    savedLocation.setTime(lastGpsCapturedAt);
+
+    lastAcceptedLocation = savedLocation;
+}
     }
 
 private void acquireTrackingWakeLock() {
@@ -327,25 +371,68 @@ private void releaseTrackingWakeLock() {
 
 
 
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        int previousSessionId = sessionId;
-        if (intent != null) {
-            sessionId = intent.getIntExtra("session_id", 0);
-            apiBaseUrl = intent.getStringExtra("api_base_url");
-            accessToken = intent.getStringExtra("access_token");
-            refreshToken = intent.getStringExtra("refresh_token");
-            prefs.edit()
-                .putInt("session_id", sessionId)
-                .putString("api_base_url", apiBaseUrl)
-                .putString("access_token", accessToken)
-                .putString("refresh_token", refreshToken)
-                .apply();
-        } else {
-            sessionId = prefs.getInt("session_id", 0);
-            apiBaseUrl = prefs.getString("api_base_url", null);
-            accessToken = prefs.getString("access_token", null);
-            refreshToken = prefs.getString("refresh_token", null);
-        }
+SharedPreferences prefs = getSharedPreferences(
+    PREFS_NAME,
+    MODE_PRIVATE
+);
+
+// Never restart a manually stopped tracking session.
+if (!prefs.getBoolean("tracking_enabled", false)) {
+    recordLifecycleDiagnostic(
+        this,
+        "SERVICE_START_BLOCKED",
+        "Tracking is manually disabled"
+    );
+
+    stopSelf(startId);
+    return START_NOT_STICKY;
+}
+
+int previousSessionId = sessionId;
+
+if (intent != null) {
+    int incomingSessionId = intent.getIntExtra("session_id", 0);
+
+    String incomingApiBaseUrl =
+        intent.getStringExtra("api_base_url");
+
+    String incomingAccessToken =
+        intent.getStringExtra("access_token");
+
+    String incomingRefreshToken =
+        intent.getStringExtra("refresh_token");
+
+    sessionId = incomingSessionId > 0
+        ? incomingSessionId
+        : prefs.getInt("session_id", 0);
+
+    apiBaseUrl = incomingApiBaseUrl != null
+        ? incomingApiBaseUrl
+        : prefs.getString("api_base_url", null);
+
+    accessToken = incomingAccessToken != null
+        ? incomingAccessToken
+        : prefs.getString("access_token", null);
+
+    refreshToken = incomingRefreshToken != null
+        ? incomingRefreshToken
+        : prefs.getString("refresh_token", "");
+
+    prefs.edit()
+        .putInt("session_id", sessionId)
+        .putString("api_base_url", apiBaseUrl)
+        .putString("access_token", accessToken)
+        .putString("refresh_token", refreshToken)
+        .commit();
+
+} else {
+    // START_STICKY restart: restore saved session.
+    sessionId = prefs.getInt("session_id", 0);
+    apiBaseUrl = prefs.getString("api_base_url", null);
+    accessToken = prefs.getString("access_token", null);
+    refreshToken = prefs.getString("refresh_token", "");
+}
+
                 recordLifecycleDiagnostic(
             this,
             "SERVICE_STARTED",
@@ -376,11 +463,8 @@ lastLocationCallbackElapsedRealtime =
     SystemClock.elapsedRealtime();
 
 lastLocationRegistrationAttemptElapsedRealtime = 0L;
-        if (queueDb.getCount() >= PAUSE_AT_POINTS) {
-            pauseForFullQueue();
-        } else {
-            registerLocationUpdates();
-        }
+queueAtCapacity = false;
+registerLocationUpdates();
         startLocationWatchdog();
 
         if (!flushSchedulerStarted) {
@@ -485,13 +569,26 @@ public void onLocationChanged(Location location) {
         return;
     }
 
-    synchronized (locationLock) {
-        lastAcceptedLocation = new Location(location);
+synchronized (locationLock) {
+    lastAcceptedLocation = new Location(location);
 
-        lastGpsCapturedAt = location.getTime() > 0
-            ? location.getTime()
-            : System.currentTimeMillis();
-    }
+    lastGpsCapturedAt = location.getTime() > 0
+        ? location.getTime()
+        : System.currentTimeMillis();
+}
+
+getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+    .edit()
+    .putLong("gps_last_captured_at", lastGpsCapturedAt)
+    .putLong(
+        "gps_last_latitude",
+        Double.doubleToLongBits(location.getLatitude())
+    )
+    .putLong(
+        "gps_last_longitude",
+        Double.doubleToLongBits(location.getLongitude())
+    )
+    .commit();
 
     // Persist the point on a dedicated local thread.
    android.util.Log.i(
@@ -657,18 +754,16 @@ private void enqueueLocation(Location location) {
 
                 int queuedCount = queueDb.getCount();
 
-                if (!inserted) {
-                    if (queuedCount >= PAUSE_AT_POINTS) {
-                        pauseForFullQueue();
-                    } else {
-                        android.util.Log.w(
-                            "FieldTracking",
-                            "GPS point was not inserted. Possible duplicate: "
-                                + devicePointId
-                        );
-                    }
-                    return;
-                }
+if (!inserted) {
+    android.util.Log.e(
+        "FieldTracking",
+        "GPS point could not be saved. Point ID="
+            + devicePointId
+    );
+
+    mainHandler.post(() -> updateNotification(true));
+    return;
+}
 
                 recordLocationDiagnostic(
                     location,
@@ -681,9 +776,7 @@ private void enqueueLocation(Location location) {
                     "GPS point saved locally. Queue size=" + queuedCount
                 );
 
-                if (queuedCount >= PAUSE_AT_POINTS) {
-                    pauseForFullQueue();
-                }
+
 
             } catch (Exception error) {
                 android.util.Log.e(
@@ -1451,25 +1544,46 @@ private PendingIntent getTrackingRestartPendingIntent() {
 
 private void scheduleTrackingRecovery() {
     try {
-        AlarmManager alarmManager =
-            (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        SharedPreferences prefs =
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
-        if (alarmManager == null) return;
+        int savedSessionId = prefs.getInt("session_id", 0);
+        String savedApiBaseUrl = prefs.getString("api_base_url", null);
+        String savedAccessToken = prefs.getString("access_token", null);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                && !alarmManager.canScheduleExactAlarms()) {
+        if (!prefs.getBoolean("tracking_enabled", false)) {
+    recordLifecycleDiagnostic(
+        this,
+        "RECOVERY_SKIPPED",
+        "Tracking was manually disabled"
+    );
+    return;
+}
+
+        // No saved active session: do not restart tracking.
+        if (savedSessionId <= 0
+                || savedApiBaseUrl == null
+                || savedApiBaseUrl.trim().isEmpty()
+                || savedAccessToken == null
+                || savedAccessToken.trim().isEmpty()) {
 
             recordLifecycleDiagnostic(
                 this,
-                "RECOVERY_NOT_SCHEDULED",
-                "Exact alarm permission is not granted"
+                "RECOVERY_SKIPPED",
+                "Active session credentials are missing"
             );
+            return;
+        }
 
-            android.util.Log.e(
-                "FieldTracking",
-                "Cannot schedule exact tracking recovery: Alarms & reminders access missing."
+        AlarmManager alarmManager =
+            (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+
+        if (alarmManager == null) {
+            recordLifecycleDiagnostic(
+                this,
+                "RECOVERY_FAILED",
+                "AlarmManager unavailable"
             );
-
             return;
         }
 
@@ -1479,24 +1593,52 @@ private void scheduleTrackingRecovery() {
         long triggerAt =
             SystemClock.elapsedRealtime() + 10000L;
 
-        alarmManager.setExactAndAllowWhileIdle(
-            AlarmManager.ELAPSED_REALTIME_WAKEUP,
-            triggerAt,
-            pendingIntent
-        );
+        boolean exactAlarmAllowed = true;
 
-        recordLifecycleDiagnostic(
-            this,
-            "RECOVERY_ALARM_SCHEDULED",
-            "Tracking recovery scheduled after 10 seconds"
-        );
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            exactAlarmAllowed = alarmManager.canScheduleExactAlarms();
+        }
+
+        if (exactAlarmAllowed) {
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                triggerAt,
+                pendingIntent
+            );
+
+            recordLifecycleDiagnostic(
+                this,
+                "RECOVERY_ALARM_SCHEDULED",
+                "Exact recovery alarm scheduled after 10 seconds"
+            );
+
+        } else {
+            // Fallback for phones without exact-alarm permission.
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                triggerAt,
+                pendingIntent
+            );
+
+            recordLifecycleDiagnostic(
+                this,
+                "RECOVERY_ALARM_FALLBACK",
+                "Inexact recovery alarm scheduled after 10 seconds"
+            );
+        }
 
         android.util.Log.i(
             "FieldTracking",
-            "Tracking recovery alarm scheduled."
+            "Tracking recovery alarm scheduled. Exact=" + exactAlarmAllowed
         );
 
     } catch (Exception error) {
+        recordLifecycleDiagnostic(
+            this,
+            "RECOVERY_FAILED",
+            error.getClass().getSimpleName() + ": " + error.getMessage()
+        );
+
         android.util.Log.e(
             "FieldTracking",
             "Unable to schedule tracking recovery.",
@@ -1504,6 +1646,7 @@ private void scheduleTrackingRecovery() {
         );
     }
 }
+
 
 public static void cancelTrackingRecovery(Context context) {
     if (context == null) return;
@@ -1560,28 +1703,24 @@ private void cancelTrackingRecovery() {
 @Override
 public void onTaskRemoved(Intent rootIntent) {
 
+    boolean enabled = isTrackingEnabled(this);
+
     recordLifecycleDiagnostic(
         this,
         "TASK_REMOVED",
-        "Recent Apps task removed; manualStop=" + manualStopInProgress
+        "Recent Apps task removed; trackingEnabled=" + enabled
     );
 
-    if (!manualStopInProgress && sessionId > 0) {
+    if (enabled && sessionId > 0) {
 
         android.util.Log.w(
             "FieldTracking",
-            "Recent Apps task removed. Scheduling tracking recovery."
+            "Recent Apps task removed. Scheduling recovery."
         );
 
         scheduleTrackingRecovery();
 
     } else {
-
-        android.util.Log.i(
-            "FieldTracking",
-            "Recovery not scheduled because tracking was manually stopped."
-        );
-
         cancelTrackingRecovery();
     }
 
@@ -1630,7 +1769,9 @@ if (locationThread != null) {
     locationThread = null;
 }
 
-if (!manualStopInProgress && sessionId > 0) {
+if (!manualStopInProgress
+        && sessionId > 0
+        && isTrackingEnabled(this)) {
 
     recordLifecycleDiagnostic(
         this,
@@ -1649,8 +1790,10 @@ if (!manualStopInProgress && sessionId > 0) {
 super.onDestroy();
     }
 
-    public static boolean isServiceInstanceRunning() {
-    return runningService != null;
+public static boolean isServiceInstanceRunning() {
+    return runningService != null
+        && !runningService.serviceDestroyed;
+}
 }
 
     @Override

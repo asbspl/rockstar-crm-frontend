@@ -1,14 +1,16 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
 import {
     getTaskNotifications,
     markTaskNotificationRead,
 } from "../api/tasks.api";
+
 import { usePermissions } from "../../../hooks/usePermissions";
 import type { TaskNotification } from "../types/tasks.types";
-import "../styles/tasks-common.css";
 
+import "../styles/tasks-common.css";
 
 type NotificationFilter = "all" | "unread" | "read";
 
@@ -21,6 +23,7 @@ export default function TaskNotificationsPage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [updatingId, setUpdatingId] = useState<number | null>(null);
+    const [markingAll, setMarkingAll] = useState(false);
 
     const loadNotifications = useCallback(async () => {
         try {
@@ -52,6 +55,8 @@ export default function TaskNotificationsPage() {
         [notifications]
     );
 
+    const readCount = notifications.length - unreadCount;
+
     const filteredNotifications = useMemo(() => {
         if (filter === "unread") {
             return notifications.filter((item) => !item.is_read);
@@ -63,6 +68,10 @@ export default function TaskNotificationsPage() {
 
         return notifications;
     }, [notifications, filter]);
+
+    // ==========================================
+    // MARK SINGLE NOTIFICATION AS READ
+    // ==========================================
 
     const markAsRead = async (notificationId: number) => {
         try {
@@ -89,6 +98,10 @@ export default function TaskNotificationsPage() {
         }
     };
 
+    // ==========================================
+    // NOTIFICATION CLICK
+    // ==========================================
+
     const handleNotificationClick = async (
         notification: TaskNotification
     ) => {
@@ -101,27 +114,51 @@ export default function TaskNotificationsPage() {
         }
     };
 
+    // ==========================================
+    // MARK ALL NOTIFICATIONS AS READ
+    // ==========================================
+
     const handleMarkAllRead = async () => {
         const unreadNotifications = notifications.filter(
             (item) => !item.is_read
         );
 
-        for (const notification of unreadNotifications) {
-            try {
-                await markTaskNotificationRead(notification.id);
-            } catch (err: any) {
-                setError(
-                    err?.response?.data?.message ||
-                    "Some notifications could not be marked as read."
-                );
-                break;
-            }
+        if (unreadNotifications.length === 0) {
+            return;
         }
 
-        await loadNotifications();
+        try {
+            setMarkingAll(true);
+            setError("");
+
+            for (const notification of unreadNotifications) {
+                await markTaskNotificationRead(notification.id);
+            }
+
+            setNotifications((previous) =>
+                previous.map((item) => ({
+                    ...item,
+                    is_read: true,
+                }))
+            );
+        } catch (err: any) {
+            setError(
+                err?.response?.data?.message ||
+                err?.message ||
+                "Some notifications could not be marked as read."
+            );
+
+            await loadNotifications();
+        } finally {
+            setMarkingAll(false);
+        }
     };
 
-    const formatDate = (date?: string) => {
+    // ==========================================
+    // FORMAT DATE
+    // ==========================================
+
+    const formatDate = (date?: string | null) => {
         if (!date) return "";
 
         const parsedDate = new Date(date);
@@ -139,11 +176,19 @@ export default function TaskNotificationsPage() {
         });
     };
 
+    // ==========================================
+    // NOTIFICATION ICON
+    // ==========================================
+
     const getNotificationIcon = (type: string) => {
-        const normalizedType = type.toLowerCase();
+        const normalizedType = (type || "").toLowerCase();
 
         if (normalizedType.includes("assign")) {
             return "bi-person-check";
+        }
+
+        if (normalizedType.includes("starting")) {
+            return "bi-play-circle";
         }
 
         if (normalizedType.includes("overdue")) {
@@ -158,7 +203,10 @@ export default function TaskNotificationsPage() {
             return "bi-chat-dots";
         }
 
-        if (normalizedType.includes("complete")) {
+        if (
+            normalizedType.includes("complete") ||
+            normalizedType.includes("completed")
+        ) {
             return "bi-check-circle";
         }
 
@@ -173,39 +221,108 @@ export default function TaskNotificationsPage() {
         return "bi-bell";
     };
 
+    // ==========================================
+    // NOTIFICATION TYPE LABEL
+    // ==========================================
+
+    const getNotificationCategory = (type: string) => {
+        const normalizedType = (type || "").toLowerCase();
+
+        if (normalizedType.includes("assign")) {
+            return "Assignment";
+        }
+
+        if (normalizedType.includes("starting")) {
+            return "Starting Today";
+        }
+
+        if (normalizedType.includes("due_tomorrow")) {
+            return "Due Tomorrow";
+        }
+
+        if (normalizedType.includes("due_today")) {
+            return "Due Today";
+        }
+
+        if (normalizedType.includes("overdue")) {
+            return "Overdue";
+        }
+
+        if (normalizedType.includes("due")) {
+            return "Due Reminder";
+        }
+
+        if (normalizedType.includes("comment")) {
+            return "Comment";
+        }
+
+        if (normalizedType.includes("complete")) {
+            return "Completed";
+        }
+
+        if (normalizedType.includes("review")) {
+            return "Review";
+        }
+
+        return "Task Update";
+    };
+
     return (
         <div className="task-notifications-page">
+
+            {/* ==================================
+                HEADER
+            ================================== */}
+
             <div className="task-notifications-header">
                 <div>
                     <h1>Task Notifications</h1>
+
                     <p>
                         Stay updated about your task assignments and activities.
                     </p>
                 </div>
 
                 <div className="task-notifications-header-actions">
-                    {hasPermission("tasks.notifications.read") && <button
-                        type="button"
-                        className="task-notifications-refresh"
-                        onClick={() => void loadNotifications()}
-                        disabled={loading}
-                    >
-                        <i className="bi bi-arrow-clockwise" />
-                        Refresh
-                    </button>}
 
-                    {hasPermission("tasks.notifications.read") && <button
-                        type="button"
-                        className="task-notifications-mark-all"
-                        onClick={() => void handleMarkAllRead()}
-                        disabled={unreadCount === 0 || loading}
-                    >
-                        Mark All as Read
-                    </button>}
+                    {hasPermission("tasks.notifications.read") && (
+                        <button
+                            type="button"
+                            className="task-notifications-refresh"
+                            onClick={() => void loadNotifications()}
+                            disabled={loading || markingAll}
+                        >
+                            <i className="bi bi-arrow-clockwise" />
+                            Refresh
+                        </button>
+                    )}
+
+                    {hasPermission("tasks.notifications.read") && (
+                        <button
+                            type="button"
+                            className="task-notifications-mark-all"
+                            onClick={() => void handleMarkAllRead()}
+                            disabled={
+                                unreadCount === 0 ||
+                                loading ||
+                                markingAll
+                            }
+                        >
+                            {markingAll
+                                ? "Saving..."
+                                : "Mark All as Read"}
+                        </button>
+                    )}
+
                 </div>
             </div>
 
+            {/* ==================================
+                SUMMARY CARDS
+            ================================== */}
+
             <div className="task-notifications-summary">
+
                 <div className="task-notifications-summary-card">
                     <span>Total Notifications</span>
                     <strong>{notifications.length}</strong>
@@ -218,21 +335,29 @@ export default function TaskNotificationsPage() {
 
                 <div className="task-notifications-summary-card">
                     <span>Read Notifications</span>
-                    <strong>{notifications.length - unreadCount}</strong>
+                    <strong>{readCount}</strong>
                 </div>
+
             </div>
 
+            {/* ==================================
+                NOTIFICATION CONTENT
+            ================================== */}
+
             <div className="task-notifications-content">
+
                 <div className="task-notifications-toolbar">
+
                     <h2>All Notifications</h2>
 
                     <div className="task-notifications-filters">
+
                         <button
                             type="button"
                             className={filter === "all" ? "active" : ""}
                             onClick={() => setFilter("all")}
                         >
-                            All
+                            All ({notifications.length})
                         </button>
 
                         <button
@@ -248,14 +373,24 @@ export default function TaskNotificationsPage() {
                             className={filter === "read" ? "active" : ""}
                             onClick={() => setFilter("read")}
                         >
-                            Read
+                            Read ({readCount})
                         </button>
+
                     </div>
+
                 </div>
 
+                {/* ==================================
+                    ERROR
+                ================================== */}
+
                 {error && (
-                    <div className="task-notifications-error" role="alert">
+                    <div
+                        className="task-notifications-error"
+                        role="alert"
+                    >
                         {error}
+
                         <button
                             type="button"
                             onClick={() => void loadNotifications()}
@@ -265,15 +400,29 @@ export default function TaskNotificationsPage() {
                     </div>
                 )}
 
+                {/* ==================================
+                    LOADING
+                ================================== */}
+
                 {loading ? (
+
                     <div className="task-notifications-loading">
                         <span className="spinner-border spinner-border-sm" />
                         {" "}Loading notifications...
                     </div>
+
                 ) : filteredNotifications.length === 0 ? (
+
+                    /* ==================================
+                       EMPTY STATE
+                    ================================== */
+
                     <div className="task-notifications-empty">
+
                         <i className="bi bi-bell-slash" />
+
                         <h3>No Notifications Found</h3>
+
                         <p>
                             {filter === "unread"
                                 ? "You have no unread notifications."
@@ -281,17 +430,31 @@ export default function TaskNotificationsPage() {
                                     ? "You have no read notifications."
                                     : "Your task notifications will appear here."}
                         </p>
+
                     </div>
+
                 ) : (
+
+                    /* ==================================
+                       NOTIFICATION LIST
+                    ================================== */
+
                     <div className="task-notifications-list">
+
                         {filteredNotifications.map((notification) => (
+
                             <div
                                 key={notification.id}
                                 className={[
                                     "task-notification-item",
                                     !notification.is_read ? "unread" : "",
-                                ].filter(Boolean).join(" ")}
+                                ]
+                                    .filter(Boolean)
+                                    .join(" ")}
                             >
+
+                                {/* ICON */}
+
                                 <div className="task-notification-icon">
                                     <i
                                         className={`bi ${getNotificationIcon(
@@ -300,6 +463,8 @@ export default function TaskNotificationsPage() {
                                     />
                                 </div>
 
+                                {/* DETAILS */}
+
                                 <button
                                     type="button"
                                     className="task-notification-details"
@@ -307,30 +472,49 @@ export default function TaskNotificationsPage() {
                                         void handleNotificationClick(notification)
                                     }
                                 >
+
                                     <div className="task-notification-title-row">
+
                                         <h3>{notification.title}</h3>
 
                                         {!notification.is_read && (
                                             <span className="task-notification-unread-dot" />
                                         )}
+
                                     </div>
 
                                     <p>{notification.message}</p>
 
-                                    <span className="task-notification-date">
-                                        <i className="bi bi-clock" />
-                                        {" "}
-                                        {formatDate(notification.created_at)}
-                                    </span>
+                                    <div className="task-notification-meta">
+
+                                        <span className="task-notification-category">
+                                            {getNotificationCategory(
+                                                notification.notification_type
+                                            )}
+                                        </span>
+
+                                        {/* <span className="task-notification-date">
+                                            <i className="bi bi-clock" />
+                                            {" "}
+                                            {formatDate(notification.created_at)}
+                                        </span> */}
+
+                                    </div>
+
                                 </button>
 
+                                {/* ACTIONS */}
+
                                 <div className="task-notification-actions">
+
                                     {!notification.is_read &&
                                     hasPermission("tasks.notifications.read") ? (
+
                                         <button
                                             type="button"
                                             disabled={
-                                                updatingId === notification.id
+                                                updatingId === notification.id ||
+                                                markingAll
                                             }
                                             onClick={() =>
                                                 void markAsRead(notification.id)
@@ -340,18 +524,28 @@ export default function TaskNotificationsPage() {
                                                 ? "Saving..."
                                                 : "Mark as Read"}
                                         </button>
+
                                     ) : (
+
                                         <span className="task-notification-read-label">
                                             <i className="bi bi-check2-all" />
                                             Read
                                         </span>
+
                                     )}
+
                                 </div>
+
                             </div>
+
                         ))}
+
                     </div>
+
                 )}
+
             </div>
+
         </div>
     );
 }

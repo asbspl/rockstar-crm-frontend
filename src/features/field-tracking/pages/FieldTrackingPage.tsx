@@ -12,7 +12,7 @@ import { Camera, CameraDirection } from "@capacitor/camera";
 import { Check, Search } from "lucide-react";
 import { getAccessToken, getRefreshToken } from "../../auth/api/auth.api";
 import { env } from "../../../config/env";
-import PuneAreaLayers from "../components/PuneAreaLayers";
+// import PuneAreaLayers from "../components/PuneAreaLayers";
 import puneAreaData from "../data/puneAreaData.json";
 
 import { useAuthContext } from "../../../contexts/useAuthContext";
@@ -2491,7 +2491,7 @@ const hasRoadGeometry = hasMatchedGeometry || hasRecoveredGeometry;
     map.setZoom(12);
   }}
 >
-  <PuneAreaLayers mapData={puneAreaData} />
+  {/* <PuneAreaLayers mapData={puneAreaData} /> */}
 
   <AutoFocusEmployees
     employees={visibleLiveEmployees}

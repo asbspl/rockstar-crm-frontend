@@ -19,7 +19,9 @@ export type TaskRelatedType = "customer" | "site" | "lead";
 export type TaskFrequency = "daily" | "weekly" | "monthly";
 
 export type TaskReminderType =
+    | "task_start_today"
     | "1_day_before"
+    | "task_due_today"
     | "1_hour_before"
     | "30_minutes_before"
     | "at_due_time";
@@ -47,6 +49,7 @@ export interface TaskAssignee {
     assigned_at?: string;
 
     is_active?: boolean;
+     is_super_admin?: boolean;
 }
 
 export interface TaskSubtask {
@@ -270,6 +273,7 @@ export interface TaskFilters {
     priority?: TaskPriority | "";
     assigned_to?: number;
     created_by?: number;
+    employee_id?: number;
     list_id?: number;
     related_type?: TaskRelatedType;
     related_id?: number;

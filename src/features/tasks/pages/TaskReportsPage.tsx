@@ -3,9 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuthContext } from "../../../contexts/useAuthContext";
 
 import {
-    getTaskDashboard,
     getTaskReportData,
+    getTaskEmployeeOptions,
 } from "../api/tasks.api";
+
+import type { TaskEmployeeOption } from "../api/tasks.api";
 
 import { usePermissions } from "../../../hooks/usePermissions";
 
@@ -22,15 +24,24 @@ import "../styles/tasks-common.css";
 // ============================================================
 // REPORT TYPES
 // ============================================================
+
 type ReportTask = Task & {
     completed_at?: string | null;
+
+    creator_user_id?: number | string | null;
+    creator_role?: string | null;
+    creator_name?: string | null;
+
     creator_employee_id?: number | null;
     creator_employee_name?: string | null;
 };
 
 interface EmployeeReport {
-    employee_id: number;
+    report_key: string;
+    employee_id: number | null;
+    employee_role: string;
     employee_name: string;
+
     total_tasks: number;
     pending_tasks: number;
     in_progress_tasks: number;
@@ -101,6 +112,7 @@ const calculatePerformance = (
         ) * 100
     ) / 100;
 };
+
 // ============================================================
 // COMPONENT
 // ============================================================
@@ -112,30 +124,31 @@ export default function TaskReportsPage() {
     // LOGIN USER
     // --------------------------------------------------------
 
-const isSuperAdmin = roles.some(
-    (role) => role.trim().toLowerCase() === "super_admin"
-);
+    const isSuperAdmin = roles.some(
+        (role) => role.trim().toLowerCase() === "super_admin"
+    );
 
-const currentEmployeeId =
-    Number(
-        (user as { employee_id?: number | string } | null)?.employee_id
-    ) || null;
+    const isAdmin = roles.some(
+        (role) => role.trim().toLowerCase() === "admin"
+    );
 
-const { hasPermission } = usePermissions(undefined, true);
-const canReadReports = hasPermission("tasks.reports.read");
+    const canViewAllEmployeeReports = isSuperAdmin || isAdmin;
+
+    const currentEmployeeId =
+        Number(
+            (user as { employee_id?: number | string } | null)?.employee_id
+        ) || null;
+
+    const { hasPermission } = usePermissions(undefined, true);
+    const canReadReports = hasPermission("tasks.reports.read");
 
     // --------------------------------------------------------
     // STATES
     // --------------------------------------------------------
 
-    const [dashboard, setDashboard] = useState<TaskDashboard>({
-        total_tasks: 0,
-        pending_tasks: 0,
-        in_progress_tasks: 0,
-        completed_tasks: 0,
-        overdue_tasks: 0,
-        completion_percentage: 0,
-    });
+    const [employeeOptions, setEmployeeOptions] = useState<TaskEmployeeOption[]>([]);
+    const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
+    const [employeeSearch, setEmployeeSearch] = useState("");
 
     const [tasks, setTasks] = useState<ReportTask[]>([]);
     const [loading, setLoading] = useState(true);
@@ -145,66 +158,126 @@ const canReadReports = hasPermission("tasks.reports.read");
     const [toDate, setToDate] = useState("");
 
     // ========================================================
+    // LOAD EMPLOYEE OPTIONS
+    // ========================================================
+
+    useEffect(() => {
+        let cancelled = false;
+
+        const loadEmployeeOptions = async () => {
+            if (!canReadReports || !canViewAllEmployeeReports) {
+                return;
+            }
+
+            try {
+                const employees = await getTaskEmployeeOptions();
+
+                if (!cancelled) {
+                    setEmployeeOptions(
+                        Array.isArray(employees) ? employees : []
+                    );
+                }
+            } catch (err) {
+                console.error("Unable to load employee options:", err);
+            }
+        };
+
+        void loadEmployeeOptions();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [canReadReports, canViewAllEmployeeReports]);
+
+    // ========================================================
+// SEARCH EMPLOYEES BY NAME OR EMPLOYEE CODE
+// ========================================================
+
+const filteredEmployeeOptions = useMemo(() => {
+    const search = employeeSearch.trim().toLowerCase();
+
+    if (!search) {
+        return employeeOptions;
+    }
+
+    return employeeOptions.filter((employee) => {
+        const employeeName = String(
+            employee.employee_name || ""
+        ).toLowerCase();
+
+        const employeeCode = String(
+            employee.employee_code || ""
+        ).toLowerCase();
+
+        return (
+            employeeName.includes(search) ||
+            employeeCode.includes(search)
+        );
+    });
+}, [employeeOptions, employeeSearch]);
+
+    // ========================================================
     // LOAD REPORTS
     // ========================================================
 
-const loadReports = useCallback(async () => {
-    if (!canReadReports) {
-    setLoading(false);
-    return;
-}
-    try {
-        setLoading(true);
-        setError("");
-
-        const tasksResponse = await getTaskReportData({
-            from_date: fromDate || undefined,
-            to_date: toDate || undefined,
-            limit: 10000,
-        });
-
-        const reportTasks = Array.isArray(tasksResponse)
-            ? (tasksResponse as ReportTask[])
-            : [];
-
-        setTasks(reportTasks);
-
-        // Only SUPER_ADMIN needs the global dashboard API.
-        if (isSuperAdmin) {
-            const dashboardResponse = await getTaskDashboard();
-            setDashboard(dashboardResponse);
+    const loadReports = useCallback(async () => {
+        if (!canReadReports) {
+            setLoading(false);
+            return;
         }
-    } catch (err: any) {
-        setError(
-            err?.response?.data?.message ||
-            err?.message ||
-            "Unable to load task reports."
-        );
-    } finally {
-        setLoading(false);
-    }
-}, [fromDate, toDate, isSuperAdmin, canReadReports]);
 
-useEffect(() => {
-    if (canReadReports) {
-        void loadReports();
-    } else {
-        setLoading(false);
-    }
-}, [loadReports, canReadReports]);
+        try {
+            setLoading(true);
+            setError("");
+
+            const tasksResponse = await getTaskReportData({
+                from_date: fromDate || undefined,
+                to_date: toDate || undefined,
+                employee_id: selectedEmployeeId
+                    ? Number(selectedEmployeeId)
+                    : undefined,
+                limit: 10000,
+            } as Parameters<typeof getTaskReportData>[0] & {
+                employee_id?: number;
+            });
+
+            const reportTasks = Array.isArray(tasksResponse)
+                ? (tasksResponse as ReportTask[])
+                : [];
+
+            setTasks(reportTasks);
+        } catch (err: any) {
+            setError(
+                err?.response?.data?.message ||
+                err?.message ||
+                "Unable to load task reports."
+            );
+        } finally {
+            setLoading(false);
+        }
+    }, [
+        fromDate,
+        toDate,
+        selectedEmployeeId,
+        canReadReports,
+    ]);
+
+    useEffect(() => {
+        if (canReadReports) {
+            void loadReports();
+        } else {
+            setLoading(false);
+        }
+    }, [loadReports, canReadReports]);
 
     // ========================================================
     // ROLE-BASED TASK FILTER
     // ========================================================
 
-const visibleTasks = useMemo(() => {
-    // Backend applies employee-wise filtering.
-    return tasks;
-}, [tasks]);
-
-    // ========================================================
-    // EMPLOYEE-WISE PERFORMANCE REPORT
-    // ========================================================
+    const visibleTasks = useMemo(() => {
+        // Backend applies employee-wise filtering.
+        return tasks;
+    }, [tasks]);
 
     // ========================================================
     // EMPLOYEE-WISE PERFORMANCE REPORT
@@ -214,11 +287,12 @@ const visibleTasks = useMemo(() => {
         const now = Date.now();
 
         const calculateEmployeeStats = (
-            employeeId: number,
+            reportKey: string,
+            employeeId: number | null,
+            employeeRole: string,
             employeeName: string,
             employeeTasks: ReportTask[]
         ): EmployeeReport => {
-            // Unique task IDs: same task must never count twice.
             const uniqueTasks = Array.from(
                 new Map(
                     employeeTasks.map((task) => [
@@ -229,8 +303,11 @@ const visibleTasks = useMemo(() => {
             );
 
             const report: EmployeeReport = {
+                report_key: reportKey,
                 employee_id: employeeId,
+                employee_role: employeeRole,
                 employee_name: employeeName,
+
                 total_tasks: 0,
                 pending_tasks: 0,
                 in_progress_tasks: 0,
@@ -264,7 +341,6 @@ const visibleTasks = useMemo(() => {
                     return;
                 }
 
-                // Completed after due date.
                 if (taskStatus === "completed") {
                     if (!task.completed_at) {
                         return;
@@ -290,7 +366,6 @@ const visibleTasks = useMemo(() => {
                     return;
                 }
 
-                // Currently overdue.
                 if (dueTime < now) {
                     report.overdue_now += 1;
 
@@ -314,7 +389,7 @@ const visibleTasks = useMemo(() => {
         // NORMAL EMPLOYEE: own report only
         // ----------------------------------------------------
 
-        if (!isSuperAdmin) {
+        if (!canViewAllEmployeeReports) {
             const currentUser = user as {
                 employee_id?: number | string;
                 employee_name?: string;
@@ -337,7 +412,9 @@ const visibleTasks = useMemo(() => {
 
             return [
                 calculateEmployeeStats(
-                    employeeId,
+                    `employee:${employeeId}`,
+                    employeeId || null,
+                    "EMPLOYEE",
                     employeeName,
                     visibleTasks
                 ),
@@ -345,55 +422,96 @@ const visibleTasks = useMemo(() => {
         }
 
         // ----------------------------------------------------
-        // SUPER ADMIN: employee-wise aggregation
+        // SUPER ADMIN / ADMIN:
+        // Employee + ADMIN + SUPER_ADMIN aggregation
         // ----------------------------------------------------
 
         const reportMap = new Map<
-            number,
+            string,
             {
+                employeeId: number | null;
+                role: string;
                 name: string;
                 tasks: Map<number, ReportTask>;
             }
         >();
 
-        const addTaskToEmployee = (
-            employeeId: number,
-            employeeName: string,
+        const addTaskToPerson = (
+            reportKey: string,
+            employeeId: number | null,
+            role: string,
+            name: string,
             task: ReportTask
         ) => {
-            if (!employeeId) return;
+            if (!reportKey) return;
 
-            let employeeReport = reportMap.get(employeeId);
+            let personReport = reportMap.get(reportKey);
 
-            if (!employeeReport) {
-                employeeReport = {
-                    name: employeeName || `Employee ${employeeId}`,
+            if (!personReport) {
+                personReport = {
+                    employeeId,
+                    role,
+                    name,
                     tasks: new Map<number, ReportTask>(),
                 };
 
-                reportMap.set(employeeId, employeeReport);
+                reportMap.set(reportKey, personReport);
             }
 
-            // Map key = task ID. Duplicate creator/assignee
-            // association will still count only once.
-            employeeReport.tasks.set(Number(task.id), task);
+            personReport.tasks.set(Number(task.id), task);
         };
 
         visibleTasks.forEach((task) => {
-            // 1. Attribute Private task to its employee creator.
-            if (
-                normalizeStatus(task.visibility) === "private" &&
-                task.creator_employee_id
-            ) {
-                addTaskToEmployee(
-                    Number(task.creator_employee_id),
+            // ------------------------------------------------
+            // 1. PRIVATE TASK CREATOR
+            // ------------------------------------------------
+
+            if (normalizeStatus(task.visibility) === "private") {
+                const creatorEmployeeId =
+                    Number(task.creator_employee_id) || null;
+
+                const creatorUserId =
+                    Number(task.creator_user_id) || null;
+
+                const creatorRole =
+                    String(task.creator_role || "")
+                        .trim()
+                        .toUpperCase();
+
+                const creatorName =
                     task.creator_employee_name ||
-                        `Employee ${task.creator_employee_id}`,
-                    task
-                );
+                    task.creator_name ||
+                    `User ${creatorUserId || ""}`;
+
+                if (creatorEmployeeId) {
+                    addTaskToPerson(
+                        `employee:${creatorEmployeeId}`,
+                        creatorEmployeeId,
+                        creatorRole || "EMPLOYEE",
+                        creatorName,
+                        task
+                    );
+                } else if (
+                    creatorUserId &&
+                    (
+                        creatorRole === "ADMIN" ||
+                        creatorRole === "SUPER_ADMIN"
+                    )
+                ) {
+                    addTaskToPerson(
+                        `user:${creatorUserId}`,
+                        null,
+                        creatorRole,
+                        creatorName,
+                        task
+                    );
+                }
             }
 
-            // 2. Attribute task to every active assignee.
+            // ------------------------------------------------
+            // 2. ACTIVE ASSIGNEES
+            // ------------------------------------------------
+
             (task.assignees || []).forEach((assignee) => {
                 if (assignee.is_active === false) return;
 
@@ -401,8 +519,10 @@ const visibleTasks = useMemo(() => {
 
                 if (!employeeId) return;
 
-                addTaskToEmployee(
+                addTaskToPerson(
+                    `employee:${employeeId}`,
                     employeeId,
+                    assignee.is_super_admin ? "SUPER_ADMIN" : "EMPLOYEE",
                     assignee.employee_name ||
                         `Employee ${employeeId}`,
                     task
@@ -411,21 +531,24 @@ const visibleTasks = useMemo(() => {
         });
 
         return Array.from(reportMap.entries())
-            .map(([employeeId, employeeData]) => {
+            .map(([reportKey, person]) => {
                 return calculateEmployeeStats(
-                    employeeId,
-                    employeeData.name,
-                    Array.from(employeeData.tasks.values())
+                    reportKey,
+                    person.employeeId,
+                    person.role,
+                    person.name,
+                    Array.from(person.tasks.values())
                 );
             })
-            .sort(
-                (a, b) => b.total_tasks - a.total_tasks
-            );
+            .sort((a, b) => {
+                return b.total_tasks - a.total_tasks;
+            });
+
     }, [
         visibleTasks,
-        isSuperAdmin,
         user,
         currentEmployeeId,
+        canViewAllEmployeeReports,
     ]);
 
     // ========================================================
@@ -433,39 +556,34 @@ const visibleTasks = useMemo(() => {
     // ========================================================
 
     const visibleDashboard = useMemo<TaskDashboard>(() => {
-        // Super Admin sees the original overall dashboard.
-        if (isSuperAdmin) {
-            return dashboard;
-        }
-
         const total = visibleTasks.length;
 
-const pending = visibleTasks.filter(
-    (task) => normalizeStatus(task.status) === "to do"
-).length;
+        const pending = visibleTasks.filter(
+            (task) => normalizeStatus(task.status) === "to do"
+        ).length;
 
-const inProgress = visibleTasks.filter(
-    (task) => normalizeStatus(task.status) === "in progress"
-).length;
+        const inProgress = visibleTasks.filter(
+            (task) => normalizeStatus(task.status) === "in progress"
+        ).length;
 
-const completed = visibleTasks.filter(
-    (task) => normalizeStatus(task.status) === "completed"
-).length;
+        const completed = visibleTasks.filter(
+            (task) => normalizeStatus(task.status) === "completed"
+        ).length;
 
         const now = Date.now();
 
         const overdue = visibleTasks.filter((task) => {
-const status = normalizeStatus(task.status);
+            const status = normalizeStatus(task.status);
 
-if (
-    !task.due_date ||
-    status === "completed" ||
-    status === "cancelled"
-) {
-    return false;
-}
-            const dueTime =
-                new Date(task.due_date).getTime();
+            if (
+                !task.due_date ||
+                status === "completed" ||
+                status === "cancelled"
+            ) {
+                return false;
+            }
+
+            const dueTime = new Date(task.due_date).getTime();
 
             return (
                 Number.isFinite(dueTime) &&
@@ -481,12 +599,10 @@ if (
             overdue_tasks: overdue,
             completion_percentage:
                 total > 0
-                    ? Math.round(
-                        (completed / total) * 10000
-                    ) / 100
+                    ? Math.round((completed / total) * 10000) / 100
                     : 0,
         };
-    }, [dashboard, visibleTasks, isSuperAdmin]);
+    }, [visibleTasks]);
 
     // ========================================================
     // PRIORITY REPORT
@@ -512,23 +628,23 @@ if (
     // STATUS REPORT
     // ========================================================
 
-const statusReports = useMemo(() => {
-    const statuses: TaskStatus[] = [
-        "To Do",
-        "In Progress",
-        "Completed",
-        "Cancelled",
-        "On Hold",
-    ];
+    const statusReports = useMemo(() => {
+        const statuses: TaskStatus[] = [
+            "To Do",
+            "In Progress",
+            "Completed",
+            "Cancelled",
+            "On Hold",
+        ];
 
-    return statuses.map((status) => ({
-        status,
-        count: visibleTasks.filter(
-            (task) =>
-                normalizeStatus(task.status) === normalizeStatus(status)
-        ).length,
-    }));
-}, [visibleTasks]);
+        return statuses.map((status) => ({
+            status,
+            count: visibleTasks.filter(
+                (task) =>
+                    normalizeStatus(task.status) === normalizeStatus(status)
+            ).length,
+        }));
+    }, [visibleTasks]);
 
     // ========================================================
     // CSV EXPORT
@@ -555,11 +671,10 @@ const statusReports = useMemo(() => {
         const rows = visibleTasks.map((task) => {
             const assignees = (task.assignees || [])
                 .filter((assignee) => {
-                    if (isSuperAdmin) return true;
+                    if (isSuperAdmin || isAdmin) return true;
 
                     return (
-                        Number(assignee.employee_id) ===
-                        currentEmployeeId
+                        Number(assignee.employee_id) === currentEmployeeId
                     );
                 })
                 .map(
@@ -582,21 +697,6 @@ const statusReports = useMemo(() => {
             ];
         });
 
-//         useEffect(() => {
-//     console.log("TASK REPORT STATUS DEBUG:", {
-//         total: visibleTasks.length,
-//         statuses: visibleTasks.map((task) => ({
-//             id: task.id,
-//             title: task.title,
-//             originalStatus: task.status,
-//             normalizedStatus: normalizeStatus(task.status),
-//         })),
-//         inProgressCount: visibleTasks.filter(
-//             (task) =>
-//                 normalizeStatus(task.status) === "in progress"
-//         ).length,
-//     });
-// }, [visibleTasks]);
         const csvContent = [
             headers.map(escapeCSV).join(","),
             ...rows.map((row) =>
@@ -620,27 +720,32 @@ const statusReports = useMemo(() => {
     };
 
     // ========================================================
-    // DATE FILTERS
+    // FILTER CLEAR
     // ========================================================
 
-    const clearDates = () => {
-        setFromDate("");
-        setToDate("");
-    };
+const clearFilters = () => {
+    setFromDate("");
+    setToDate("");
+    setSelectedEmployeeId("");
+    setEmployeeSearch("");
+};
+
+    const hasActiveFilters =
+        Boolean(fromDate || toDate || selectedEmployeeId);
 
     // ========================================================
     // UI
     // ========================================================
 
     if (!canReadReports) {
-    return (
-        <div className="task-reports-page">
-            <div className="task-reports-error" role="alert">
-                You do not have permission to view task reports.
+        return (
+            <div className="task-reports-page">
+                <div className="task-reports-error" role="alert">
+                    You do not have permission to view task reports.
+                </div>
             </div>
-        </div>
-    );
-}
+        );
+    }
 
     return (
         <div className="task-reports-page">
@@ -671,9 +776,41 @@ const statusReports = useMemo(() => {
                 )}
             </div>
 
-            {/* DATE FILTERS */}
+            {/* FILTERS */}
 
             <div className="task-reports-filters">
+
+{canViewAllEmployeeReports && (
+    <div>
+        <label htmlFor="report-employee">
+            Employee
+        </label>
+
+        <select
+            id="report-employee"
+            value={selectedEmployeeId}
+            onChange={(event) =>
+                setSelectedEmployeeId(event.target.value)
+            }
+        >
+            <option value="">
+                All Employees
+            </option>
+
+            {employeeOptions.map((employee) => (
+                <option
+                    key={employee.id}
+                    value={employee.id}
+                >
+                    {employee.employee_name}
+                    {employee.employee_code
+                        ? ` (${employee.employee_code})`
+                        : ""}
+                </option>
+            ))}
+        </select>
+    </div>
+)}
                 <div>
                     <label htmlFor="report-from-date">
                         From Date
@@ -708,10 +845,10 @@ const statusReports = useMemo(() => {
 
                 <button
                     type="button"
-                    onClick={clearDates}
-                    disabled={!fromDate && !toDate}
+                    onClick={clearFilters}
+                    disabled={!hasActiveFilters}
                 >
-                    Clear Dates
+                    Clear Filters
                 </button>
 
                 <button
@@ -887,7 +1024,7 @@ const statusReports = useMemo(() => {
                             <h2>Employee-wise Performance Report</h2>
 
                             <span>
-                                {employeeReports.length} Employees
+                                {employeeReports.length} Users
                             </span>
                         </div>
 
@@ -900,7 +1037,8 @@ const statusReports = useMemo(() => {
                                 <table>
                                     <thead>
                                         <tr>
-                                            <th>Employee</th>
+                                            <th>Name</th>
+                                            <th>Role</th>
                                             <th>Total</th>
                                             <th>Pending</th>
                                             <th>In Progress</th>
@@ -914,8 +1052,9 @@ const statusReports = useMemo(() => {
 
                                     <tbody>
                                         {employeeReports.map((employee) => (
-                                            <tr key={employee.employee_id}>
+                                            <tr key={employee.report_key}>
                                                 <td>{employee.employee_name}</td>
+                                                <td>{employee.employee_role}</td>
                                                 <td>{employee.total_tasks}</td>
                                                 <td>{employee.pending_tasks}</td>
                                                 <td>{employee.in_progress_tasks}</td>
@@ -946,7 +1085,7 @@ const statusReports = useMemo(() => {
 
                         {visibleTasks.length === 0 ? (
                             <div className="task-report-empty">
-                                No tasks found for the selected date range.
+                                No tasks found for the selected filters.
                             </div>
                         ) : (
                             <div className="task-report-table-wrapper">
