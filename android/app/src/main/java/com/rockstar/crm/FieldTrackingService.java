@@ -1790,14 +1790,15 @@ if (!manualStopInProgress
 super.onDestroy();
     }
 
-public static boolean isServiceInstanceRunning() {
-    return runningService != null
-        && !runningService.serviceDestroyed;
-}
-}
+
+    public static boolean isServiceInstanceRunning() {
+        return runningService != null
+            && !runningService.serviceDestroyed;
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
         return null;
     }
 }
+
