@@ -1,8 +1,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { getTeamTasks } from "../api/tasks.api";
+import { getTeamTasks, deleteTask } from "../api/tasks.api";
 import { usePermissions } from "../../../hooks/usePermissions";
+import ConfirmDialog from "../../../components/common/ConfirmDialog/ConfirmDialog";
+
 import type {
     Task,
     TaskFilters,
@@ -19,36 +21,81 @@ export default function TeamTasksPage() {
     const [tasks, setTasks] = useState<Task[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+    const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null);
 
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState<TaskStatus | "">("");
     const [priority, setPriority] = useState<TaskPriority | "">("");
     const [employeeId, setEmployeeId] = useState("");
+    const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
+    // Pagination
+const [currentPage, setCurrentPage] = useState(1);
+const ITEMS_PER_PAGE = 10;
 
-    const loadTasks = useCallback(async () => {
+const normalizeStatus = (value: unknown): string => {
+    return String(value ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[_-]+/g, " ")
+        .replace(/\s+/g, " ");
+};
+
+const loadTasks = useCallback(async () => {
+    try {
+        setLoading(true);
+        setError("");
+
+        const filters: TaskFilters = {
+            search: search.trim() || undefined,
+            status: status || undefined,
+            priority: priority || undefined,
+        };
+
+        const response = await getTeamTasks(filters);
+
+        setTasks(Array.isArray(response) ? response : []);
+
+    } catch (err: any) {
+        setError(
+            err?.response?.data?.message ||
+            err?.message ||
+            "Unable to load team tasks."
+        );
+    } finally {
+        setLoading(false);
+    }
+}, [search, status, priority]);
+
+    const handleDeleteTask = async (taskId: number) => {
+        if (deletingTaskId !== null) return;
+
         try {
-            setLoading(true);
+            setDeletingTaskId(taskId);
             setError("");
 
-            const filters: TaskFilters = {
-                search: search.trim() || undefined,
-                status: status || undefined,
-                priority: priority || undefined,
-            };
+            await deleteTask(taskId);
 
-            const response = await getTeamTasks(filters);
+            // Remove deleted task from UI
+            setTasks((previousTasks) =>
+                previousTasks.filter(
+                    (task) => Number(task.id) !== Number(taskId)
+                )
+            );
 
-            setTasks(Array.isArray(response) ? response : []);
+            setTaskToDelete(null);
+
         } catch (err: any) {
+            console.error("TEAM TASK DELETE ERROR:", err);
+
             setError(
                 err?.response?.data?.message ||
                 err?.message ||
-                "Unable to load team tasks."
+                "Unable to delete team task."
             );
         } finally {
-            setLoading(false);
+            setDeletingTaskId(null);
         }
-    }, [search, status, priority]);
+    };
 
     useEffect(() => {
         const timeout = window.setTimeout(() => {
@@ -89,41 +136,88 @@ export default function TeamTasksPage() {
         );
     }, [tasks, employeeId]);
 
-    const stats = useMemo(() => ({
+    // Pagination Calculation
+const totalPages = Math.ceil(
+    filteredTasks.length / ITEMS_PER_PAGE
+);
+
+const paginatedTasks = useMemo(() => {
+    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+
+    return filteredTasks.slice(
+        startIndex,
+        startIndex + ITEMS_PER_PAGE
+    );
+}, [filteredTasks, currentPage]);
+
+const startItem = filteredTasks.length
+    ? (currentPage - 1) * ITEMS_PER_PAGE + 1
+    : 0;
+
+const endItem = Math.min(
+    currentPage * ITEMS_PER_PAGE,
+    filteredTasks.length
+);
+
+useEffect(() => {
+    if (currentPage > totalPages && currentPage > 1) {
+        setCurrentPage(totalPages);
+    }
+}, [currentPage, totalPages]);
+
+const goToPage = (page: number) => {
+    setCurrentPage(Math.max(1, Math.min(page, totalPages)));
+};
+
+const stats = useMemo(() => {
+    const getCount = (expectedStatus: string) => {
+        return filteredTasks.filter((task) => {
+            const actualStatus = normalizeStatus(task.status);
+
+            return actualStatus === normalizeStatus(expectedStatus);
+        }).length;
+    };
+
+    return {
         total: filteredTasks.length,
-        pending: filteredTasks.filter(
-            (task) => task.status === "To Do"
-        ).length,
-        inProgress: filteredTasks.filter(
-            (task) => task.status === "In Progress"
-        ).length,
-        completed: filteredTasks.filter(
-            (task) => task.status === "Completed"
-        ).length,
+        pending: getCount("To Do"),
+        inProgress: getCount("In Progress"),
+        completed: getCount("Completed"),
         overdue: filteredTasks.filter((task) => {
+            const taskStatus = normalizeStatus(task.status);
+
             if (
                 !task.due_date ||
-                task.status === "Completed" ||
-                task.status === "Cancelled"
+                taskStatus === "completed" ||
+                taskStatus === "cancelled"
             ) {
                 return false;
             }
 
             return new Date(task.due_date).getTime() < Date.now();
         }).length,
-    }), [filteredTasks]);
-
-    const isOverdue = (task: Task) => {
-        if (
-            !task.due_date ||
-            task.status === "Completed" ||
-            task.status === "Cancelled"
-        ) {
-            return false;
-        }
-
-        return new Date(task.due_date).getTime() < Date.now();
     };
+}, [filteredTasks]);
+
+const isOverdue = (task: Task) => {
+    const taskStatus = normalizeStatus(task.status);
+
+    if (
+        !task.due_date ||
+        taskStatus === "completed" ||
+        taskStatus === "cancelled"
+    ) {
+        return false;
+    }
+
+    const dueDate = new Date(task.due_date);
+
+    if (Number.isNaN(dueDate.getTime())) {
+        return false;
+    }
+
+    return dueDate.getTime() < Date.now();
+};
 
     const formatDate = (date?: string | null) => {
         if (!date) return "-";
@@ -139,22 +233,27 @@ export default function TeamTasksPage() {
         });
     };
 
-    const getStatusClass = (value: TaskStatus) => {
-        switch (value) {
-            case "To Do":
-                return "team-status-todo";
-            case "In Progress":
-                return "team-status-progress";
-            case "Completed":
-                return "team-status-completed";
-            case "Cancelled":
-                return "team-status-cancelled";
-            case "On Hold":
-                return "team-status-hold";
-            default:
-                return "";
-        }
-    };
+const getStatusClass = (value: TaskStatus) => {
+    switch (normalizeStatus(value)) {
+        case "to do":
+            return "team-status-todo";
+
+        case "in progress":
+            return "team-status-progress";
+
+        case "completed":
+            return "team-status-completed";
+
+        case "cancelled":
+            return "team-status-cancelled";
+
+        case "on hold":
+            return "team-status-hold";
+
+        default:
+            return "";
+    }
+};
 
     const getPriorityClass = (value: TaskPriority) => {
         switch (value) {
@@ -171,12 +270,13 @@ export default function TeamTasksPage() {
         }
     };
 
-    const clearFilters = () => {
-        setSearch("");
-        setStatus("");
-        setPriority("");
-        setEmployeeId("");
-    };
+const clearFilters = () => {
+    setSearch("");
+    setStatus("");
+    setPriority("");
+    setEmployeeId("");
+    setCurrentPage(1);
+};
 
     return (
         <div className="team-tasks-page">
@@ -232,16 +332,21 @@ export default function TeamTasksPage() {
                         type="search"
                         placeholder="Search tasks..."
                         value={search}
-                        onChange={(event) => setSearch(event.target.value)}
+                        onChange={(event) => {
+    setSearch(event.target.value);
+    setCurrentPage(1);
+}}
                     />
                 </div>
+
 
                 <select
                     aria-label="Filter by status"
                     value={status}
-                    onChange={(event) =>
-                        setStatus(event.target.value as TaskStatus | "")
-                    }
+onChange={(event) => {
+    setStatus(event.target.value as TaskStatus | "");
+    setCurrentPage(1);
+}}
                 >
                     <option value="">All Statuses</option>
                     <option value="To Do">To Do</option>
@@ -254,9 +359,10 @@ export default function TeamTasksPage() {
                 <select
                     aria-label="Filter by priority"
                     value={priority}
-                    onChange={(event) =>
-                        setPriority(event.target.value as TaskPriority | "")
-                    }
+onChange={(event) => {
+    setPriority(event.target.value as TaskPriority | "");
+    setCurrentPage(1);
+}}
                 >
                     <option value="">All Priorities</option>
                     <option value="Low">Low</option>
@@ -268,9 +374,10 @@ export default function TeamTasksPage() {
                 <select
                     aria-label="Filter by employee"
                     value={employeeId}
-                    onChange={(event) =>
-                        setEmployeeId(event.target.value)
-                    }
+onChange={(event) => {
+    setEmployeeId(event.target.value);
+    setCurrentPage(1);
+}}
                 >
                     <option value="">All Employees</option>
 
@@ -337,7 +444,8 @@ export default function TeamTasksPage() {
                             <thead>
                                 <tr>
                                     <th>Task</th>
-                                    <th>Assigned Employees</th>
+                                    <th>Assigned By</th>
+                                    <th>Assigned To</th>
                                     <th>Priority</th>
                                     <th>Status</th>
                                     <th>Due Date</th>
@@ -346,7 +454,7 @@ export default function TeamTasksPage() {
                             </thead>
 
                             <tbody>
-                                {filteredTasks.map((task) => (
+                                   {paginatedTasks.map((task) => (
                                     <tr key={task.id}>
                                         <td>
                                             <div className="team-task-title">
@@ -360,6 +468,24 @@ export default function TeamTasksPage() {
                                             </div>
                                         </td>
 
+
+                                        {/* ASSIGNED BY */}
+                                        <td>
+                                            {task.assignees?.length
+                                                ? Array.from(
+                                                    new Set(
+                                                        task.assignees.map(
+                                                            (assignee) =>
+                                                                assignee.assigned_by_name ||
+                                                                task.creator_name ||
+                                                                "Unknown"
+                                                        )
+                                                    )
+                                                ).join(", ")
+                                                : task.creator_name || "—"}
+                                        </td>
+
+                                        {/* ASSIGNED TO */}
                                         <td>
                                             {task.assignees?.length
                                                 ? task.assignees
@@ -371,6 +497,7 @@ export default function TeamTasksPage() {
                                                     .join(", ")
                                                 : "Unassigned"}
                                         </td>
+
 
                                         <td>
                                             <span
@@ -405,18 +532,54 @@ export default function TeamTasksPage() {
                                                 </small>
                                             )}
                                         </td>
-
                                         <td>
-                                            {hasAnyPermission(["tasks.read", "tasks.team.read"]) && <button
-                                                type="button"
-                                                className="team-task-view-btn"
-                                                onClick={() =>
-                                                    navigate(`/tasks/${task.id}`)
-                                                }
-                                            >
-                                                View
-                                            </button>}
+                                            <div className="my-task-actions">
+                                                {hasPermission("tasks.read") && (
+                                                    <button
+                                                        type="button"
+                                                        className="team-task-view-btn"
+                                                        onClick={() =>
+                                                            navigate(`/tasks/${task.id}`, {
+                                                                state: { from: "team" },
+                                                            })
+                                                        }
+                                                    >
+                                                        <i className="bi bi-eye" />
+                                                        View
+                                                    </button>
+                                                )}
+
+                                                {hasAnyPermission([
+                                                    "tasks.update",
+                                                    "tasks.update_assigned"
+                                                ]) && (
+                                                        <button
+                                                            type="button"
+                                                            className="my-task-edit-btn"
+                                                            onClick={() => navigate(`/tasks/${task.id}/edit`)}
+                                                        >
+                                                            <i className="bi bi-pencil-square" />
+                                                            Edit
+                                                        </button>
+                                                    )}
+
+                                                {hasPermission("tasks.delete") && (
+                                                    <button
+                                                        type="button"
+                                                        className="my-task-delete-btn"
+                                                        disabled={deletingTaskId === task.id}
+                                                        onClick={() => setTaskToDelete(task)}
+                                                    >
+                                                        <i className="bi bi-trash" />
+                                                        {deletingTaskId === task.id ? "Deleting..." : "Delete"}
+                                                    </button>
+                                                )}
+
+
+
+                                            </div>
                                         </td>
+
                                     </tr>
                                 ))}
                             </tbody>
@@ -424,6 +587,66 @@ export default function TeamTasksPage() {
                     </div>
                 )}
             </div>
+                        {!loading && filteredTasks.length > ITEMS_PER_PAGE && (
+                <div className="team-tasks-pagination">
+
+                    <span className="team-tasks-pagination-info">
+                        Showing {startItem} - {endItem} of {filteredTasks.length} tasks
+                    </span>
+
+                    <div className="team-tasks-pagination-buttons">
+
+                        <button
+                            type="button"
+                            disabled={currentPage === 1}
+                            onClick={() => goToPage(currentPage - 1)}
+                        >
+                            Previous
+                        </button>
+
+                        {Array.from(
+                            { length: totalPages },
+                            (_, index) => index + 1
+                        ).map((page) => (
+                            <button
+                                type="button"
+                                key={page}
+                                className={currentPage === page ? "active" : ""}
+                                onClick={() => goToPage(page)}
+                            >
+                                {page}
+                            </button>
+                        ))}
+
+                        <button
+                            type="button"
+                            disabled={currentPage === totalPages}
+                            onClick={() => goToPage(currentPage + 1)}
+                        >
+                            Next
+                        </button>
+
+                    </div>
+                </div>
+            )}
+            <ConfirmDialog
+                open={taskToDelete !== null}
+                title="Delete Task?"
+                message="Are you sure you want to delete this task?"
+                itemName={taskToDelete?.title || ""}
+                confirmText="Confirm"
+                loading={deletingTaskId !== null}
+                onConfirm={() => {
+                    if (taskToDelete) {
+                        void handleDeleteTask(taskToDelete.id);
+                    }
+                }}
+                onCancel={() => {
+                    if (deletingTaskId === null) {
+                        setTaskToDelete(null);
+                    }
+                }}
+            />
         </div>
     );
 }

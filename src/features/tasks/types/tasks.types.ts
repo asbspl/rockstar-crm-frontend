@@ -19,7 +19,9 @@ export type TaskRelatedType = "customer" | "site" | "lead";
 export type TaskFrequency = "daily" | "weekly" | "monthly";
 
 export type TaskReminderType =
+    | "task_start_today"
     | "1_day_before"
+    | "task_due_today"
     | "1_hour_before"
     | "30_minutes_before"
     | "at_due_time";
@@ -31,13 +33,23 @@ export type TaskReviewStatus =
 
 export type TaskReviewAction = "approved" | "sent_back";
 
+
 export interface TaskAssignee {
     id?: number;
     task_id?: number;
+
     employee_id: number;
     employee_name?: string;
+    employee_code?: string;
+
     user_id?: number;
+
+    assigned_by?: number;
+    assigned_by_name?: string;
+    assigned_at?: string;
+
     is_active?: boolean;
+     is_super_admin?: boolean;
 }
 
 export interface TaskSubtask {
@@ -46,10 +58,16 @@ export interface TaskSubtask {
     title: string;
     description?: string | null;
     sort_order?: number;
+
+    priority: TaskPriority;
+    status: TaskStatus;
+
     is_completed: boolean;
     is_required: boolean;
+
     completed_by?: number | null;
     completed_at?: string | null;
+
     created_at?: string;
     updated_at?: string;
 }
@@ -122,8 +140,10 @@ export interface UpdateTaskPayload extends Partial<CreateTaskPayload> {
 }
 
 export interface CreateTaskSubtaskPayload {
+    id?: number;
     title: string;
     description?: string;
+    priority?: TaskPriority;
     is_required?: boolean;
     sort_order?: number;
 }
@@ -131,6 +151,8 @@ export interface CreateTaskSubtaskPayload {
 export interface UpdateTaskSubtaskPayload {
     title?: string;
     description?: string | null;
+    priority?: TaskPriority;
+    status?: TaskStatus;
     is_completed?: boolean;
     is_required?: boolean;
     sort_order?: number;
@@ -178,10 +200,10 @@ export interface TaskAttachment {
     task_id: number;
     comment_id?: number | null;
     uploaded_by: number;
-    original_filename: string;
-    stored_filename?: string;
-    file_path?: string;
-    mime_type: string;
+    original_file_name: string;
+    stored_file_name: string;
+    file_path: string;
+    mime_type?: string | null;
     file_size: number;
     created_at?: string;
 }
@@ -251,6 +273,7 @@ export interface TaskFilters {
     priority?: TaskPriority | "";
     assigned_to?: number;
     created_by?: number;
+    employee_id?: number;
     list_id?: number;
     related_type?: TaskRelatedType;
     related_id?: number;

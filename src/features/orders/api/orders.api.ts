@@ -306,3 +306,22 @@ export async function saveDispatch(id: number, input: DispatchInput): Promise<Or
         throw new Error(getErrorMessage(error, "Failed to save dispatch details."));
     }
 }
+export async function saveDeliveryChallanPdf(
+    id: number,
+    pdfBase64: string
+): Promise<void> {
+    await apiClient.post(`api/orders/${id}/delivery-challan-pdf`, {
+        pdf: pdfBase64
+    });
+}
+
+export async function getDeliveryChallanPdf(
+    id: number
+): Promise<Blob> {
+    const response = await apiClient.get(
+        `api/orders/${id}/delivery-challan-pdf`,
+        { responseType: "blob" }
+    );
+
+    return response.data;
+}

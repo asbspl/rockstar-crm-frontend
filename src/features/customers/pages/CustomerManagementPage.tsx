@@ -78,6 +78,7 @@ const locationModes: {
         { value: "vehicle_tracking", label: "Vehicle Tracking" },
     ];
 
+
 const emptyForm: CustomerInput = {
     customer_name: "",
     client_id: null,
@@ -102,10 +103,12 @@ const emptyForm: CustomerInput = {
     location_map_url: "",
     vehicle_tracking_reference: "",
 
-visiting_card_front: null,
-visiting_card_back: null,
-form_photo: null,
+    visiting_card_front: null,
+    visiting_card_back: null,
+    form_photo: null,
 };
+
+const CUSTOMER_CREATE_DRAFT_KEY = "rockstar_customer_create_draft";
 
 function getErrorMessage(
     error: unknown,
@@ -332,6 +335,13 @@ export default function CustomerManagementPage() {
     const [selectedId, setSelectedId] = useState<number | null>(null);
     const [existing, setExisting] = useState<Customer | null>(null);
 
+    const [maharashtraCities, setMaharashtraCities] = useState<string[]>([]);
+    const [citySearch, setCitySearch] = useState("");
+    const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
+    const [cityActiveIndex, setCityActiveIndex] = useState(0);
+    const [citiesLoading, setCitiesLoading] = useState(false);
+    const [citiesError, setCitiesError] = useState("");
+
     const [form, setForm] = useState<CustomerInput>({
         ...emptyForm,
     });
@@ -352,11 +362,53 @@ export default function CustomerManagementPage() {
     const [locationSearch, setLocationSearch] = useState("");
     const [locationDropdownOpen, setLocationDropdownOpen] = useState(false);
 
+    const [employeeActiveIndex, setEmployeeActiveIndex] = useState(0);
+    const [clientActiveIndex, setClientActiveIndex] = useState(0);
+    const [locationActiveIndex, setLocationActiveIndex] = useState(0);
+
     const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null);
     const [customerToChangeStatus, setCustomerToChangeStatus] =
         useState<Customer | null>(null);
 
     const mapRequestId = useRef(0);
+
+    const cityDropdownRef = useRef<HTMLDivElement>(null);
+    const clientDropdownRef = useRef<HTMLDivElement>(null);
+    const employeeDropdownRef = useRef<HTMLDivElement>(null);
+    const locationDropdownRef = useRef<HTMLDivElement>(null);
+
+    const cityOptionsRef = useRef<HTMLDivElement>(null);
+    const clientOptionsRef = useRef<HTMLDivElement>(null);
+    const employeeOptionsRef = useRef<HTMLDivElement>(null);
+    const locationOptionsRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        function handleOutsideClick(event: MouseEvent) {
+            const target = event.target as Node;
+
+            if (!cityDropdownRef.current?.contains(target)) {
+                setCityDropdownOpen(false);
+            }
+
+            if (!clientDropdownRef.current?.contains(target)) {
+                setClientDropdownOpen(false);
+            }
+
+            if (!employeeDropdownRef.current?.contains(target)) {
+                setEmployeeDropdownOpen(false);
+            }
+
+            if (!locationDropdownRef.current?.contains(target)) {
+                setLocationDropdownOpen(false);
+            }
+        }
+
+        document.addEventListener("mousedown", handleOutsideClick);
+
+        return () => {
+            document.removeEventListener("mousedown", handleOutsideClick);
+        };
+    }, []);
 
     const setField = useCallback(
         <K extends keyof CustomerInput>(
@@ -370,6 +422,26 @@ export default function CustomerManagementPage() {
         },
         []
     );
+
+    useEffect(() => {
+        if (mode !== "create") return;
+
+        try {
+            const draft: CustomerInput = {
+                ...form,
+                visiting_card_front: null,
+                visiting_card_back: null,
+                form_photo: null,
+            };
+
+            localStorage.setItem(
+                CUSTOMER_CREATE_DRAFT_KEY,
+                JSON.stringify(draft)
+            );
+        } catch (error) {
+            console.error("Unable to save customer draft:", error);
+        }
+    }, [form, mode]);
 
     const loadCustomers = useCallback(async () => {
         setLoading(true);
@@ -404,130 +476,219 @@ export default function CustomerManagementPage() {
         void loadCustomers();
     }, [loadCustomers]);
 
+    useEffect(() => {
+        const controller = new AbortController();
 
-useEffect(() => {
-    let cancelled = false;
+        async function loadMaharashtraCities() {
+            setCitiesLoading(true);
+            setCitiesError("");
 
-
-async function loadAllClients(): Promise<RelatedClient[]> {
-    const pageSize = 100;
-
-    const firstResponse = await apiClient.get("/api/clients", {
-        params: {
-            page: 1,
-            limit: pageSize,
-        },
-    });
-
-    const firstPageClients = extractList<RelatedClient>(
-        firstResponse.data,
-        "clients"
-    );
-
-    const totalPages = Math.max(
-        1,
-        Number(firstResponse.data?.pagination?.totalPages) || 1
-    );
-
-    const remainingPages = await Promise.all(
-        Array.from({ length: totalPages - 1 }, (_, index) =>
-            apiClient.get("/api/clients", {
-                params: {
-                    page: index + 2,
-                    limit: pageSize,
-                },
-            })
-        )
-    );
-
-    const allClients = [
-        ...firstPageClients,
-        ...remainingPages.flatMap((response) =>
-            extractList<RelatedClient>(response.data, "clients")
-        ),
-    ];
-
-    return Array.from(
-        new Map(
-            allClients.map((client) => [Number(client.id), client])
-        ).values()
-    );
-}
-
-
-    async function loadRelatedData() {
-        setEmployeesLoading(true);
-
-        try {
-            const [
-                employeeResponse,
-                clientResponse,
-                locationResponse,
-            ] = await Promise.allSettled([
-                apiClient.get("/api/employees", {
-                    params: {
-                        status: "all",
-                        page: 1,
-                        limit: 5000,
-                    },
-                }),
-
-                loadAllClients(),
-
-                apiClient.get("/api/locations", {
-                    params: {
-                        page: 1,
-                        limit: 5000,
-                    },
-                }),
-            ]);
-
-            if (cancelled) return;
-
-            if (employeeResponse.status === "fulfilled") {
-                setEmployees(
-                    extractList<Employee>(
-                        employeeResponse.value.data,
-                        "employees"
-                    )
+            try {
+                const response = await fetch(
+                    "https://countriesnow.space/api/v0.1/countries/state/cities",
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                        },
+                        credentials: "omit",
+                        body: JSON.stringify({
+                            country: "India",
+                            state: "Maharashtra",
+                        }),
+                        signal: controller.signal,
+                    }
                 );
-            }
 
-            if (clientResponse.status === "fulfilled") {
-                setRelatedClients(clientResponse.value);
-            } else {
+                if (!response.ok) {
+                    throw new Error(
+                        `City API failed with status ${response.status}`
+                    );
+                }
+
+                const result: {
+                    error?: boolean;
+                    msg?: string;
+                    data?: unknown;
+                } = await response.json();
+
+                if (result.error || !Array.isArray(result.data)) {
+                    throw new Error(
+                        result.msg || "Unable to load Maharashtra cities."
+                    );
+                }
+
+                const cities: string[] = result.data
+                    .filter(
+                        (city: unknown): city is string =>
+                            typeof city === "string" && city.trim() !== ""
+                    )
+                    .map((city: string) => city.trim());
+
+                const uniqueCities: string[] = Array.from(
+                    new Set(cities)
+                ).sort((a, b) => a.localeCompare(b));
+
+                setMaharashtraCities(uniqueCities);
+            } catch (err) {
+                if (
+                    err instanceof Error &&
+                    err.name === "AbortError"
+                ) {
+                    return;
+                }
+
                 console.error(
-                    "Failed to load all clients:",
-                    clientResponse.reason
+                    "Maharashtra cities API error:",
+                    err
                 );
-            }
 
-            if (locationResponse.status === "fulfilled") {
-                setRelatedLocations(
-                    extractList<RelatedLocation>(
-                        locationResponse.value.data,
-                        "locations"
-                    )
+                setCitiesError(
+                    "Unable to load cities. Please refresh and try again."
                 );
-            }
-        } catch (err) {
-            console.error(
-                "Failed to load customer dropdown data:",
-                err
-            );
-        } finally {
-            if (!cancelled) {
-                setEmployeesLoading(false);
+
+                setMaharashtraCities([]);
+            } finally {
+                if (!controller.signal.aborted) {
+                    setCitiesLoading(false);
+                }
             }
         }
-    }
 
-    void loadRelatedData();
+        void loadMaharashtraCities();
 
-    return () => {
-        cancelled = true;
-    };
-}, []);
+        return () => {
+            controller.abort();
+        };
+    }, []);
+
+
+
+    useEffect(() => {
+        let cancelled = false;
+
+
+        async function loadAllClients(): Promise<RelatedClient[]> {
+            const pageSize = 100;
+
+            const firstResponse = await apiClient.get("/api/clients", {
+                params: {
+                    page: 1,
+                    limit: pageSize,
+                },
+            });
+
+            const firstPageClients = extractList<RelatedClient>(
+                firstResponse.data,
+                "clients"
+            );
+
+            const totalPages = Math.max(
+                1,
+                Number(firstResponse.data?.pagination?.totalPages) || 1
+            );
+
+            const remainingPages = await Promise.all(
+                Array.from({ length: totalPages - 1 }, (_, index) =>
+                    apiClient.get("/api/clients", {
+                        params: {
+                            page: index + 2,
+                            limit: pageSize,
+                        },
+                    })
+                )
+            );
+
+            const allClients = [
+                ...firstPageClients,
+                ...remainingPages.flatMap((response) =>
+                    extractList<RelatedClient>(response.data, "clients")
+                ),
+            ];
+
+            return Array.from(
+                new Map(
+                    allClients.map((client) => [Number(client.id), client])
+                ).values()
+            );
+        }
+
+
+        async function loadRelatedData() {
+            setEmployeesLoading(true);
+
+            try {
+                const [
+                    employeeResponse,
+                    clientResponse,
+                    locationResponse,
+                ] = await Promise.allSettled([
+                    apiClient.get("/api/employees", {
+                        params: {
+                            status: "all",
+                            page: 1,
+                            limit: 5000,
+                        },
+                    }),
+
+                    loadAllClients(),
+
+                    apiClient.get("/api/locations", {
+                        params: {
+                            page: 1,
+                            limit: 5000,
+                        },
+                    }),
+                ]);
+
+                if (cancelled) return;
+
+                if (employeeResponse.status === "fulfilled") {
+                    setEmployees(
+                        extractList<Employee>(
+                            employeeResponse.value.data,
+                            "employees"
+                        )
+                    );
+                }
+
+                if (clientResponse.status === "fulfilled") {
+                    setRelatedClients(clientResponse.value);
+                } else {
+                    console.error(
+                        "Failed to load all clients:",
+                        clientResponse.reason
+                    );
+                }
+
+                if (locationResponse.status === "fulfilled") {
+                    setRelatedLocations(
+                        extractList<RelatedLocation>(
+                            locationResponse.value.data,
+                            "locations"
+                        )
+                    );
+                }
+            } catch (err) {
+                console.error(
+                    "Failed to load customer dropdown data:",
+                    err
+                );
+            } finally {
+                if (!cancelled) {
+                    setEmployeesLoading(false);
+                }
+            }
+        }
+
+        void loadRelatedData();
+
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+
 
 
     const filteredEmployees = useMemo(() => {
@@ -554,6 +715,76 @@ async function loadAllClients(): Promise<RelatedClient[]> {
         );
     }, [relatedLocations, locationSearch]);
 
+    const filteredCities = useMemo(() => {
+        const query = citySearch.trim().toLowerCase();
+
+        return maharashtraCities.filter((city) =>
+            city.toLowerCase().includes(query)
+        );
+    }, [maharashtraCities, citySearch]);
+
+    const scrollActiveOptionIntoView = (
+        container: HTMLDivElement | null,
+        activeIndex: number,
+        offset = 0
+    ) => {
+        if (!container || activeIndex < 0) return;
+
+        const options = container.querySelectorAll("button");
+        const option = options[activeIndex + offset] as
+            | HTMLButtonElement
+            | undefined;
+
+        if (!option) return;
+
+        const containerRect = container.getBoundingClientRect();
+        const optionRect = option.getBoundingClientRect();
+
+        if (optionRect.top < containerRect.top) {
+            container.scrollTop -= containerRect.top - optionRect.top;
+        } else if (optionRect.bottom > containerRect.bottom) {
+            container.scrollTop += optionRect.bottom - containerRect.bottom;
+        }
+    };
+    useEffect(() => {
+        if (clientDropdownOpen) {
+            scrollActiveOptionIntoView(
+                clientOptionsRef.current,
+                clientActiveIndex,
+                1
+            );
+        }
+    }, [clientActiveIndex, clientDropdownOpen]);
+
+    useEffect(() => {
+        if (cityDropdownOpen) {
+            scrollActiveOptionIntoView(
+                cityOptionsRef.current,
+                cityActiveIndex
+            );
+        }
+    }, [cityActiveIndex, cityDropdownOpen]);
+
+    useEffect(() => {
+        if (employeeDropdownOpen) {
+            scrollActiveOptionIntoView(
+                employeeOptionsRef.current,
+                employeeActiveIndex,
+                1
+            );
+        }
+    }, [employeeActiveIndex, employeeDropdownOpen]);
+
+    useEffect(() => {
+        if (locationDropdownOpen) {
+            scrollActiveOptionIntoView(
+                locationOptionsRef.current,
+                locationActiveIndex,
+                1
+            );
+        }
+    }, [locationActiveIndex, locationDropdownOpen]);
+
     function closeForm() {
         mapRequestId.current += 1;
 
@@ -565,6 +796,10 @@ async function loadAllClients(): Promise<RelatedClient[]> {
         setEmployeeSearch("");
         setClientSearch("");
         setLocationSearch("");
+
+        setCitySearch("");
+        setCityDropdownOpen(false);
+        setCityActiveIndex(0);
 
         setEmployeeDropdownOpen(false);
         setClientDropdownOpen(false);
@@ -591,11 +826,43 @@ async function loadAllClients(): Promise<RelatedClient[]> {
         setClientSearch("");
         setLocationSearch("");
 
+        setCitySearch("");
+        setCityDropdownOpen(false);
+        setCityActiveIndex(0);
+
         setEmployeeDropdownOpen(false);
         setClientDropdownOpen(false);
         setLocationDropdownOpen(false);
 
         if (nextMode === "create" || !customer) {
+            if (nextMode === "create") {
+                try {
+                    const savedDraft = localStorage.getItem(
+                        CUSTOMER_CREATE_DRAFT_KEY
+                    );
+
+                    if (savedDraft) {
+                        const parsedDraft = JSON.parse(savedDraft);
+
+                        setForm({
+                            ...emptyForm,
+                            ...parsedDraft,
+                            visiting_card_front: null,
+                            visiting_card_back: null,
+                            form_photo: null,
+                        });
+
+                        setCitySearch(parsedDraft.city || "");
+                        setClientSearch("");
+                        setEmployeeSearch("");
+                        setLocationSearch(parsedDraft.location_name || "");
+                    }
+                } catch (error) {
+                    console.error("Unable to restore customer draft:", error);
+                    setForm({ ...emptyForm });
+                }
+            }
+
             setMode(nextMode);
             return;
         }
@@ -657,9 +924,9 @@ async function loadAllClients(): Promise<RelatedClient[]> {
 
                 // File inputs accept new File objects only.
                 // Saved paths remain in `existing`.
-visiting_card_front: null,
-visiting_card_back: null,
-form_photo: null,
+                visiting_card_front: null,
+                visiting_card_back: null,
+                form_photo: null,
             });
 
             const assignedEmployee = findEmployeeById(
@@ -996,22 +1263,22 @@ form_photo: null,
             return;
         }
 
-const requiredDocuments: {
-    key: CustomerDocumentKey;
-    pathKey: CustomerDocumentPathKey;
-    label: string;
-}[] = [
-    {
-        key: "visiting_card_front",
-        pathKey: "visiting_card_front",
-        label: "Visiting Card Front",
-    },
-    {
-        key: "form_photo",
-        pathKey: "form_photo",
-        label: "Form Photo",
-    },
-];
+        const requiredDocuments: {
+            key: CustomerDocumentKey;
+            pathKey: CustomerDocumentPathKey;
+            label: string;
+        }[] = [
+                {
+                    key: "visiting_card_front",
+                    pathKey: "visiting_card_front",
+                    label: "Visiting Card Front",
+                },
+                {
+                    key: "form_photo",
+                    pathKey: "form_photo",
+                    label: "Form Photo",
+                },
+            ];
 
         for (const document of requiredDocuments) {
             const newFile = form[document.key] as File | null;
@@ -1038,6 +1305,10 @@ const requiredDocuments: {
                 await createCustomer(form);
             } else if (selectedId !== null) {
                 await updateCustomer(selectedId, form);
+            }
+
+            if (mode === "create") {
+                localStorage.removeItem(CUSTOMER_CREATE_DRAFT_KEY);
             }
 
             const message =
@@ -1350,6 +1621,7 @@ const requiredDocuments: {
                     className="customer-form"
                     onSubmit={submit}
                 >
+
                     <fieldset
                         className="customer-fieldset"
                         disabled={mode === "view" || saving}
@@ -1374,7 +1646,7 @@ const requiredDocuments: {
                             <label className="customer-form-field">
                                 <span>Client *</span>
 
-                                <div className="customer-related-select">
+                                <div className="customer-related-select" ref={clientDropdownRef}>
                                     <input
                                         required
                                         value={
@@ -1397,35 +1669,49 @@ const requiredDocuments: {
                                         placeholder="Search or select client..."
                                         autoComplete="off"
                                         onFocus={() => {
-                                            const selectedClient =
-                                                findClientById(
-                                                    relatedClients,
-                                                    form.client_id
-                                                );
-
-                                            setClientSearch(
-                                                selectedClient
-                                                    ? getClientName(selectedClient)
-                                                    : ""
-                                            );
-
                                             setClientDropdownOpen(true);
+                                            setClientActiveIndex(0);
                                         }}
                                         onChange={(event) => {
-                                            setClientSearch(
-                                                event.target.value
-                                            );
+                                            setClientSearch(event.target.value);
                                             setClientDropdownOpen(true);
+                                            setClientActiveIndex(0);
                                             setField("client_id", null);
                                         }}
-                                        onBlur={() => {
-                                            // Dropdown option clicks are handled
-                                            // with onMouseDown below.
+                                        onKeyDown={(event) => {
+                                            if (event.key === "ArrowDown") {
+                                                event.preventDefault();
+                                                setClientActiveIndex((current) =>
+                                                    Math.min(current + 1, filteredClients.length - 1)
+                                                );
+                                            } else if (event.key === "ArrowUp") {
+                                                event.preventDefault();
+                                                setClientActiveIndex((current) =>
+                                                    Math.max(current - 1, 0)
+                                                );
+                                            } else if (event.key === "Enter" && clientDropdownOpen) {
+                                                if (filteredClients.length > 0) {
+                                                    event.preventDefault();
+
+                                                    const selectedClient = filteredClients[clientActiveIndex];
+
+                                                    if (selectedClient) {
+                                                        setField("client_id", Number(selectedClient.id));
+                                                        setClientSearch(getClientName(selectedClient));
+                                                        setClientDropdownOpen(false);
+                                                    }
+                                                }
+                                            } else if (event.key === "Escape") {
+                                                setClientDropdownOpen(false);
+                                            }
                                         }}
                                     />
 
                                     {clientDropdownOpen && (
-                                        <div className="customer-related-options">
+                                        <div
+                                            className="customer-related-options"
+                                            ref={clientOptionsRef}
+                                        >
                                             <button
                                                 type="button"
                                                 onMouseDown={(event) =>
@@ -1442,6 +1728,12 @@ const requiredDocuments: {
 
                                             {filteredClients.map((client) => (
                                                 <button
+                                                    style={{
+                                                        background:
+                                                            clientActiveIndex === filteredClients.indexOf(client)
+                                                                ? "#e8f0fe"
+                                                                : undefined,
+                                                    }}
                                                     type="button"
                                                     key={client.id}
                                                     onMouseDown={(event) =>
@@ -1551,13 +1843,99 @@ const requiredDocuments: {
 
                             <label className="customer-form-field">
                                 <span>City *</span>
-                                <input
-                                    required
-                                    value={form.city}
-                                    onChange={(event) =>
-                                        setField("city", event.target.value)
-                                    }
-                                />
+
+                                <div className="customer-related-select" ref={cityDropdownRef}>
+                                    <input
+                                        required
+                                        autoComplete="off"
+                                        placeholder="Search or select city..."
+                                        value={cityDropdownOpen ? citySearch : form.city}
+                                        onFocus={() => {
+                                            setCitySearch(form.city || "");
+                                            setCityDropdownOpen(true);
+                                            setCityActiveIndex(0);
+                                        }}
+                                        onChange={(event) => {
+                                            setCitySearch(event.target.value);
+                                            setField("city", "");
+                                            setCityDropdownOpen(true);
+                                            setCityActiveIndex(0);
+                                        }}
+                                        onKeyDown={(event) => {
+                                            if (event.key === "ArrowDown") {
+                                                event.preventDefault();
+                                                setCityActiveIndex((current) =>
+                                                    Math.min(current + 1, filteredCities.length - 1)
+                                                );
+                                            } else if (event.key === "ArrowUp") {
+                                                event.preventDefault();
+                                                setCityActiveIndex((current) =>
+                                                    Math.max(current - 1, 0)
+                                                );
+                                            } else if (
+                                                event.key === "Enter" &&
+                                                cityDropdownOpen &&
+                                                filteredCities.length > 0
+                                            ) {
+                                                event.preventDefault();
+
+                                                const selectedCity = filteredCities[cityActiveIndex];
+
+                                                if (selectedCity) {
+                                                    setField("city", selectedCity);
+                                                    setCitySearch(selectedCity);
+                                                    setCityDropdownOpen(false);
+                                                }
+                                            } else if (event.key === "Escape") {
+                                                setCityDropdownOpen(false);
+                                            }
+                                        }}
+                                    />
+
+                                    {cityDropdownOpen && (
+                                        <div
+                                            className="customer-related-options"
+                                            ref={cityOptionsRef}
+                                        >
+                                            {filteredCities.map((city, index) => (
+                                                <button
+                                                    key={city}
+                                                    type="button"
+                                                    style={{
+                                                        background:
+                                                            cityActiveIndex === index
+                                                                ? "#e8f0fe"
+                                                                : undefined,
+                                                    }}
+                                                    onMouseDown={(event) =>
+                                                        event.preventDefault()
+                                                    }
+                                                    onClick={() => {
+                                                        setField("city", city);
+                                                        setCitySearch(city);
+                                                        setCityDropdownOpen(false);
+                                                    }}
+                                                >
+                                                    {city}
+                                                </button>
+                                            ))}
+
+                                            {citiesLoading && (
+                                                <span>Loading Maharashtra cities...</span>
+                                            )}
+
+                                            {!citiesLoading && citiesError && (
+                                                <span>{citiesError}</span>
+                                            )}
+
+                                            {!citiesLoading &&
+                                                !citiesError &&
+                                                filteredCities.length === 0 && (
+                                                    <span>No cities found.</span>
+                                                )}
+                                        </div>
+                                    )}
+                                </div>
                             </label>
 
                             <label className="customer-form-field">
@@ -1617,7 +1995,7 @@ const requiredDocuments: {
                             <label className="customer-form-field">
                                 <span>Under Which Employee</span>
 
-                                <div className="customer-related-select">
+                                <div className="customer-related-select" ref={employeeDropdownRef}>
                                     <input
                                         value={
                                             employeeDropdownOpen
@@ -1644,36 +2022,52 @@ const requiredDocuments: {
                                         autoComplete="off"
                                         disabled={employeesLoading}
                                         onFocus={() => {
-                                            const selectedEmployee =
-                                                findEmployeeById(
-                                                    employees,
-                                                    form.under_employee_id
-                                                );
-
-                                            setEmployeeSearch(
-                                                selectedEmployee
-                                                    ? getEmployeeName(
-                                                        selectedEmployee
-                                                    )
-                                                    : ""
-                                            );
-
                                             setEmployeeDropdownOpen(true);
+                                            setEmployeeActiveIndex(-1);
                                         }}
                                         onChange={(event) => {
-                                            setEmployeeSearch(
-                                                event.target.value
-                                            );
+                                            setEmployeeSearch(event.target.value);
                                             setEmployeeDropdownOpen(true);
-                                            setField(
-                                                "under_employee_id",
-                                                null
-                                            );
+                                            setEmployeeActiveIndex(-1);
+                                            setField("under_employee_id", null);
+                                        }}
+                                        onKeyDown={(event) => {
+                                            if (event.key === "ArrowDown") {
+                                                event.preventDefault();
+                                                setEmployeeActiveIndex((current) =>
+                                                    Math.min(current + 1, filteredEmployees.length - 1)
+                                                );
+                                            } else if (event.key === "ArrowUp") {
+                                                event.preventDefault();
+                                                setEmployeeActiveIndex((current) =>
+                                                    Math.max(current - 1, 0)
+                                                );
+                                            } else if (event.key === "Enter" && employeeDropdownOpen) {
+                                                if (filteredEmployees.length > 0) {
+                                                    event.preventDefault();
+
+                                                    const selectedEmployee = filteredEmployees[employeeActiveIndex];
+
+                                                    if (selectedEmployee) {
+                                                        setField(
+                                                            "under_employee_id",
+                                                            Number(selectedEmployee.id)
+                                                        );
+                                                        setEmployeeSearch(getEmployeeName(selectedEmployee));
+                                                        setEmployeeDropdownOpen(false);
+                                                    }
+                                                }
+                                            } else if (event.key === "Escape") {
+                                                setEmployeeDropdownOpen(false);
+                                            }
                                         }}
                                     />
 
                                     {employeeDropdownOpen && (
-                                        <div className="customer-related-options">
+                                        <div
+                                            className="customer-related-options"
+                                            ref={employeeOptionsRef}
+                                        >
                                             <button
                                                 type="button"
                                                 onMouseDown={(event) =>
@@ -1693,6 +2087,12 @@ const requiredDocuments: {
 
                                             {filteredEmployees.map((employee) => (
                                                 <button
+                                                    style={{
+                                                        background:
+                                                            employeeActiveIndex === filteredEmployees.indexOf(employee)
+                                                                ? "#e8f0fe"
+                                                                : undefined,
+                                                    }}
                                                     type="button"
                                                     key={employee.id}
                                                     onMouseDown={(event) =>
@@ -1751,7 +2151,7 @@ const requiredDocuments: {
                                 <label className="customer-form-field">
                                     <span>Location Name</span>
 
-                                    <div className="customer-related-select">
+                                    <div className="customer-related-select" ref={locationDropdownRef}>
                                         <input
                                             value={
                                                 locationDropdownOpen
@@ -1774,37 +2174,51 @@ const requiredDocuments: {
                                             placeholder="Search or enter location..."
                                             autoComplete="off"
                                             onFocus={() => {
-                                                const selectedLocation =
-                                                    findLocationById(
-                                                        relatedLocations,
-                                                        form.location_id
-                                                    );
-
-                                                setLocationSearch(
-                                                    selectedLocation
-                                                        ? getLocationName(
-                                                            selectedLocation
-                                                        )
-                                                        : form.location_name ?? ""
-                                                );
-
                                                 setLocationDropdownOpen(true);
+                                                setLocationActiveIndex(-1);
                                             }}
                                             onChange={(event) => {
-                                                setLocationSearch(
-                                                    event.target.value
-                                                );
-                                                setField(
-                                                    "location_name",
-                                                    event.target.value
-                                                );
+                                                setLocationSearch(event.target.value);
+                                                setField("location_name", event.target.value);
                                                 setField("location_id", null);
+                                                setLocationActiveIndex(-1);
                                                 setLocationDropdownOpen(true);
+                                            }}
+                                            onKeyDown={(event) => {
+                                                if (event.key === "ArrowDown") {
+                                                    event.preventDefault();
+                                                    setLocationActiveIndex((current) =>
+                                                        Math.min(current + 1, filteredLocations.length - 1)
+                                                    );
+                                                } else if (event.key === "ArrowUp") {
+                                                    event.preventDefault();
+                                                    setLocationActiveIndex((current) =>
+                                                        Math.max(current - 1, 0)
+                                                    );
+                                                } else if (event.key === "Enter" && locationDropdownOpen) {
+                                                    if (filteredLocations.length > 0) {
+                                                        event.preventDefault();
+
+                                                        const selectedLocation = filteredLocations[locationActiveIndex];
+
+                                                        if (selectedLocation) {
+                                                            setField("location_id", Number(selectedLocation.id));
+                                                            setField("location_name", getLocationName(selectedLocation));
+                                                            setLocationSearch(getLocationName(selectedLocation));
+                                                            setLocationDropdownOpen(false);
+                                                        }
+                                                    }
+                                                } else if (event.key === "Escape") {
+                                                    setLocationDropdownOpen(false);
+                                                }
                                             }}
                                         />
 
                                         {locationDropdownOpen && (
-                                            <div className="customer-related-options">
+                                            <div
+                                                className="customer-related-options"
+                                                ref={locationOptionsRef}
+                                            >
                                                 <button
                                                     type="button"
                                                     onMouseDown={(event) =>
@@ -1823,6 +2237,12 @@ const requiredDocuments: {
 
                                                 {filteredLocations.map((location) => (
                                                     <button
+                                                        style={{
+                                                            background:
+                                                                locationActiveIndex === filteredLocations.indexOf(location)
+                                                                    ? "#e8f0fe"
+                                                                    : undefined,
+                                                        }}
                                                         type="button"
                                                         key={location.id}
                                                         onMouseDown={(event) =>
@@ -1994,23 +2414,23 @@ const requiredDocuments: {
 
                         <div className="customer-form-grid">
                             {(
-   [
-    {
-        key: "visiting_card_front",
-        label: "Visiting Card Front",
-    },
-    {
-        key: "visiting_card_back",
-        label: "Visiting Card Back",
-    },
-    {
-        key: "form_photo",
-        label: "Form Photo",
-    },
-] as {
-    key: CustomerDocumentKey;
-    label: string;
-}[]
+                                [
+                                    {
+                                        key: "visiting_card_front",
+                                        label: "Visiting Card Front",
+                                    },
+                                    {
+                                        key: "visiting_card_back",
+                                        label: "Visiting Card Back",
+                                    },
+                                    {
+                                        key: "form_photo",
+                                        label: "Form Photo",
+                                    },
+                                ] as {
+                                    key: CustomerDocumentKey;
+                                    label: string;
+                                }[]
                             ).map(({ key, label }) => {
                                 const existingPath = existing?.[key] as
                                     | string
@@ -2133,6 +2553,7 @@ const requiredDocuments: {
                             </button>
                         )}
                     </footer>
+
                 </form>
             )}
 

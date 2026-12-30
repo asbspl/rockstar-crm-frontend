@@ -14,6 +14,8 @@ import type {
     TaskComment,
     CreateTaskListPayload,
     CreateTaskSubtaskPayload,
+    UpdateTaskSubtaskPayload,
+    TaskAttachment,
 } from "../types/tasks.types";
 
 const BASE_URL = "api/tasks";
@@ -25,6 +27,21 @@ const getData = <T>(response: any): T => {
 // ================================
 // TASKS
 // ================================
+
+// COMPLETE / REOPEN SUBTASK
+export const toggleTaskSubtask = async (
+    subtaskId: number,
+    is_completed: boolean
+): Promise<TaskSubtask> => {
+    const response = await apiClient.patch(
+        `${BASE_URL}/subtasks/${subtaskId}`,
+        {
+            is_completed,
+        }
+    );
+
+    return getData<TaskSubtask>(response);
+};
 
 export const getMyTasks = async (
     filters: TaskFilters = {}
@@ -87,8 +104,12 @@ export const updateTask = async (
 
 export const deleteTask = async (
     taskId: number
-): Promise<void> => {
-    await apiClient.delete(`${BASE_URL}/${taskId}`);
+): Promise<any> => {
+    const response = await apiClient.delete(
+        `${BASE_URL}/${taskId}`
+    );
+
+    return response.data;
 };
 
 export const updateTaskStatus = async (
@@ -150,7 +171,7 @@ export const createTaskSubtask = async (
 export const updateTaskSubtask = async (
     taskId: number,
     subtaskId: number,
-    payload: Partial<TaskSubtask>
+    payload: UpdateTaskSubtaskPayload
 ): Promise<TaskSubtask> => {
     const response = await apiClient.put(
         `${BASE_URL}/${taskId}/subtasks/${subtaskId}`,
@@ -166,6 +187,44 @@ export const deleteTaskSubtask = async (
 ): Promise<void> => {
     await apiClient.delete(
         `${BASE_URL}/${taskId}/subtasks/${subtaskId}`
+    );
+};
+
+// ================================
+// ATTACHMENTS
+// ================================
+
+
+export const getTaskAttachments = async (
+    taskId: number
+): Promise<TaskAttachment[]> => {
+    const response = await apiClient.get(
+        `${BASE_URL}/${taskId}/attachments`
+    );
+
+    return getData<TaskAttachment[]>(response);
+};
+
+export const uploadTaskAttachment = async (
+    taskId: number,
+    file: File
+): Promise<TaskAttachment> => {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const response = await apiClient.post(
+        `${BASE_URL}/${taskId}/attachments`,
+        formData
+    );
+
+    return getData<TaskAttachment>(response);
+};
+
+export const deleteTaskAttachment = async (
+    attachmentId: number
+): Promise<void> => {
+    await apiClient.delete(
+        `${BASE_URL}/attachments/${attachmentId}`
     );
 };
 
@@ -274,3 +333,25 @@ export const getTaskCalendar = async (filters: {
 
     return getData<Task[]>(response);
 };
+
+export interface TaskEmployeeOption {
+    id: number;
+    employee_name: string;
+    employee_code?: string;
+}
+
+export async function getTaskEmployeeOptions(): Promise<TaskEmployeeOption[]> {
+    const response = await apiClient.get(`${BASE_URL}/employee-options`);
+
+    const data = response.data?.data ?? response.data;
+
+    if (Array.isArray(data)) {
+        return data;
+    }
+
+    if (Array.isArray(data?.employees)) {
+        return data.employees;
+    }
+
+    return [];
+}

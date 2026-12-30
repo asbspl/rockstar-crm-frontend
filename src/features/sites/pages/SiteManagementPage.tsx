@@ -71,6 +71,8 @@ const emptyForm: SiteInput = {
     vehicle_tracking_reference: "",
 };
 
+const SITE_CREATE_DRAFT_KEY = "rockstar_site_create_draft";
+
 function getErrorMessage(error: unknown, fallback: string): string {
     const value = error as {
         response?: { data?: { message?: string } };
@@ -169,10 +171,23 @@ export default function SiteManagementPage() {
     const [customerSearch, setCustomerSearch] = useState("");
     const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
     const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState("");
+    const [customerActiveIndex, setCustomerActiveIndex] = useState(-1);
+    const customerOptionsRef = useRef<HTMLDivElement>(null);
     const [locations, setLocations] = useState<LocationOption[]>([]);
+    const [maharashtraCities, setMaharashtraCities] = useState<string[]>([]);
+    const [citySearch, setCitySearch] = useState("");
+    const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
+    const [cityActiveIndex, setCityActiveIndex] = useState(-1);
+    const [citiesLoading, setCitiesLoading] = useState(false);
+    const cityOptionsRef = useRef<HTMLDivElement>(null);
+    const customerSelectRef = useRef<HTMLDivElement>(null);
+    const citySelectRef = useRef<HTMLDivElement>(null);
+    const locationSelectRef = useRef<HTMLDivElement>(null);
     const [optionsLoading, setOptionsLoading] = useState(false);
     const [locationSearch, setLocationSearch] = useState("");
     const [locationDropdownOpen, setLocationDropdownOpen] = useState(false);
+    const [locationActiveIndex, setLocationActiveIndex] = useState(-1);
+    const locationOptionsRef = useRef<HTMLDivElement>(null);
     const [resolvingMap, setResolvingMap] = useState(false);
     const mapRequestId = useRef(0);
 
@@ -209,6 +224,19 @@ export default function SiteManagementPage() {
             setLoading(false);
         }
     }, [page, limit, search]);
+
+    useEffect(() => {
+        if (mode !== "create") return;
+
+        try {
+            localStorage.setItem(
+                SITE_CREATE_DRAFT_KEY,
+                JSON.stringify(form)
+            );
+        } catch (err) {
+            console.error("Unable to save Site draft:", err);
+        }
+    }, [form, mode]);
 
     useEffect(() => {
         void loadSites();
@@ -268,12 +296,94 @@ export default function SiteManagementPage() {
     }, []);
 
     useEffect(() => {
-    const timer = setTimeout(() => {
-        setDebouncedCustomerSearch(customerSearch.trim());
-    }, 300);
+        const timer = setTimeout(() => {
+            setDebouncedCustomerSearch(customerSearch.trim());
+        }, 300);
 
-    return () => clearTimeout(timer);
-}, [customerSearch]);
+        return () => clearTimeout(timer);
+    }, [customerSearch]);
+
+
+    useEffect(() => {
+        const controller = new AbortController();
+
+        async function loadMaharashtraCities() {
+            setCitiesLoading(true);
+
+            try {
+                const response = await fetch(
+                    "https://countriesnow.space/api/v0.1/countries/state/cities",
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                        },
+                        credentials: "omit",
+                        body: JSON.stringify({
+                            country: "India",
+                            state: "Maharashtra",
+                        }),
+                        signal: controller.signal,
+                    }
+                );
+
+                if (!response.ok) {
+                    throw new Error(
+                        `City API failed with status ${response.status}`
+                    );
+                }
+
+                const result: {
+                    error?: boolean;
+                    msg?: string;
+                    data?: unknown;
+                } = await response.json();
+
+                if (result.error || !Array.isArray(result.data)) {
+                    throw new Error(
+                        result.msg || "Unable to load Maharashtra cities."
+                    );
+                }
+
+                const cities: string[] = result.data
+                    .filter(
+                        (city: unknown): city is string =>
+                            typeof city === "string" && city.trim() !== ""
+                    )
+                    .map((city: string) => city.trim());
+
+                const uniqueCities: string[] = Array.from(
+                    new Set(cities)
+                ).sort((a, b) => a.localeCompare(b));
+
+                setMaharashtraCities(uniqueCities);
+            } catch (err) {
+                if (
+                    err instanceof Error &&
+                    err.name === "AbortError"
+                ) {
+                    return;
+                }
+
+                console.error("Maharashtra cities API error:", err);
+
+                setMaharashtraCities([]);
+                setError((current) =>
+                    current || "Unable to load Maharashtra cities. Please refresh and try again."
+                );
+            } finally {
+                if (!controller.signal.aborted) {
+                    setCitiesLoading(false);
+                }
+            }
+        }
+
+        void loadMaharashtraCities();
+
+        return () => {
+            controller.abort();
+        };
+    }, []);
 
 
 
@@ -284,21 +394,113 @@ export default function SiteManagementPage() {
         );
     }, [locations, locationSearch]);
 
-const filteredCustomers = useMemo(() => {
-    const query = debouncedCustomerSearch.toLowerCase();
+    const filteredCustomers = useMemo(() => {
+        const query = debouncedCustomerSearch.toLowerCase();
 
-    return customers.filter((customer) =>
-        (customer.customer_name || customer.name || "")
-            .toLowerCase()
-            .includes(query),
-    );
-}, [customers, debouncedCustomerSearch]);
+        return customers.filter((customer) =>
+            (customer.customer_name || customer.name || "")
+                .toLowerCase()
+                .includes(query),
+        );
+    }, [customers, debouncedCustomerSearch]);
+    useEffect(() => {
+        if (!customerDropdownOpen || customerActiveIndex < 0) return;
+
+        const container = customerOptionsRef.current;
+        if (!container) return;
+
+        const option = container.querySelectorAll("button")[customerActiveIndex];
+
+        option?.scrollIntoView({
+            block: "nearest",
+            behavior: "smooth",
+        });
+    }, [customerActiveIndex, customerDropdownOpen]);
+    useEffect(() => {
+        if (!locationDropdownOpen || locationActiveIndex < 0) return;
+
+        const container = locationOptionsRef.current;
+        if (!container) return;
+
+        const option = container.querySelectorAll("button")[locationActiveIndex];
+
+        option?.scrollIntoView({
+            block: "nearest",
+            behavior: "smooth",
+        });
+    }, [locationActiveIndex, locationDropdownOpen]);
+
+    const filteredCities = useMemo(() => {
+        const query = citySearch.trim().toLowerCase();
+
+        return maharashtraCities.filter((city) =>
+            city.toLowerCase().includes(query)
+        );
+    }, [maharashtraCities, citySearch]);
+
+    useEffect(() => {
+        if (!cityDropdownOpen || cityActiveIndex < 0) return;
+
+        const container = cityOptionsRef.current;
+        if (!container) return;
+
+        const option = container.querySelectorAll("button")[cityActiveIndex];
+
+        if (!option) return;
+
+        const containerRect = container.getBoundingClientRect();
+        const optionRect = option.getBoundingClientRect();
+
+        if (optionRect.top < containerRect.top) {
+            container.scrollTop -= containerRect.top - optionRect.top;
+        } else if (optionRect.bottom > containerRect.bottom) {
+            container.scrollTop += optionRect.bottom - containerRect.bottom;
+        }
+    }, [cityActiveIndex, cityDropdownOpen]);
+
+    useEffect(() => {
+        function handleOutsideClick(event: MouseEvent) {
+            const target = event.target as Node;
+
+            if (
+                customerSelectRef.current &&
+                !customerSelectRef.current.contains(target)
+            ) {
+                setCustomerDropdownOpen(false);
+            }
+
+            if (
+                citySelectRef.current &&
+                !citySelectRef.current.contains(target)
+            ) {
+                setCityDropdownOpen(false);
+                setCityActiveIndex(-1);
+            }
+
+            if (
+                locationSelectRef.current &&
+                !locationSelectRef.current.contains(target)
+            ) {
+                setLocationDropdownOpen(false);
+            }
+        }
+
+        document.addEventListener("mousedown", handleOutsideClick);
+
+        return () => {
+            document.removeEventListener("mousedown", handleOutsideClick);
+        };
+    }, []);
+
     function setField<K extends keyof SiteInput>(key: K, value: SiteInput[K]) {
         setForm((current) => ({ ...current, [key]: value }));
     }
 
     function closeForm() {
         mapRequestId.current += 1;
+        setCitySearch("");
+        setCityDropdownOpen(false);
+        setCityActiveIndex(-1);
         setMode(null);
         setSelectedId(null);
         setForm({ ...emptyForm });
@@ -309,12 +511,15 @@ const filteredCustomers = useMemo(() => {
         setNotice("");
         setCapturingLocation(false);
         setCustomerSearch("");
-setDebouncedCustomerSearch("");
-setCustomerDropdownOpen(false);
+        setDebouncedCustomerSearch("");
+        setCustomerDropdownOpen(false);
     }
 
     async function openForm(nextMode: Mode, site?: Site) {
         mapRequestId.current += 1;
+        setCitySearch("");
+        setCityDropdownOpen(false);
+        setCityActiveIndex(-1);
         setError("");
         setNotice("");
         setLocationDropdownOpen(false);
@@ -324,6 +529,44 @@ setCustomerDropdownOpen(false);
         setSelectedId(site?.id ?? null);
 
         if (nextMode === "create" || !site) {
+            let draftForm = { ...emptyForm };
+
+            try {
+                const savedDraft = localStorage.getItem(
+                    SITE_CREATE_DRAFT_KEY
+                );
+
+                if (savedDraft) {
+                    const parsedDraft = JSON.parse(savedDraft);
+
+                    if (
+                        parsedDraft &&
+                        typeof parsedDraft === "object" &&
+                        !Array.isArray(parsedDraft)
+                    ) {
+                        draftForm = {
+                            ...emptyForm,
+                            ...parsedDraft,
+                        };
+                    }
+                }
+            } catch (err) {
+                console.error("Unable to restore Site draft:", err);
+                localStorage.removeItem(SITE_CREATE_DRAFT_KEY);
+            }
+
+            setForm(draftForm);
+            setCitySearch("");
+            setCityDropdownOpen(false);
+            setCityActiveIndex(-1);
+
+            setLocationSearch(draftForm.site_location_name || "");
+            setLocationDropdownOpen(false);
+
+            setCustomerSearch("");
+            setDebouncedCustomerSearch("");
+            setCustomerDropdownOpen(false);
+
             setMode("create");
             return;
         }
@@ -361,6 +604,7 @@ setCustomerDropdownOpen(false);
                 vehicle_tracking_reference: full.vehicle_tracking_reference ?? "",
             });
             setLocationSearch(siteLocationName);
+            setCitySearch(full.city ?? "");
             setMode("edit");
         } catch (err) {
             setError(getErrorMessage(err, "Unable to load site details."));
@@ -455,8 +699,8 @@ setCustomerDropdownOpen(false);
                     geoError.code === geoError.PERMISSION_DENIED
                         ? "Location permission was denied. Allow location access and try again."
                         : geoError.code === geoError.TIMEOUT
-                          ? "Location request timed out. Please try again."
-                          : "Unable to capture location. Check your device location settings.";
+                            ? "Location request timed out. Please try again."
+                            : "Unable to capture location. Check your device location settings.";
                 setError(message);
                 setCapturingLocation(false);
             },
@@ -549,6 +793,9 @@ setCustomerDropdownOpen(false);
 
             if (mode === "create") {
                 await createSite(payload);
+
+                // Clear draft only after successful creation
+                localStorage.removeItem(SITE_CREATE_DRAFT_KEY);
             } else if (selectedId !== null) {
                 await updateSite(selectedId, payload);
             } else {
@@ -714,72 +961,117 @@ setCustomerDropdownOpen(false);
                                 <span>Site Name *</span>
                                 <input required value={form.site_name} onChange={(event) => setField("site_name", event.target.value)} />
                             </label>
-<label className="site-form-field">
-    <span>Customer *</span>
+                            <label className="site-form-field">
+                                <span>Customer *</span>
 
-    <div className="site-customer-select">
-        <input
-            type="text"
-            placeholder="Search customer..."
-            value={
-                customerDropdownOpen
-                    ? customerSearch
-                    : customers.find(
-                          (customer) =>
-                              customer.id === Number(form.customer_id),
-                      )?.customer_name ||
-                      customers.find(
-                          (customer) =>
-                              customer.id === Number(form.customer_id),
-                      )?.name ||
-                      ""
-            }
-            autoComplete="off"
-            disabled={saving || optionsLoading}
-            onFocus={() => {
-                setCustomerSearch("");
-                setDebouncedCustomerSearch("");
-                setCustomerDropdownOpen(true);
-            }}
-            onChange={(event) => {
-                setCustomerSearch(event.target.value);
-                setCustomerDropdownOpen(true);
-            }}
-        />
+                                <div className="site-customer-select" ref={customerSelectRef}>
+                                    <input
+                                        type="text"
+                                        placeholder="Search customer..."
+                                        value={
+                                            customerDropdownOpen
+                                                ? customerSearch
+                                                : customers.find(
+                                                    (customer) =>
+                                                        customer.id === Number(form.customer_id),
+                                                )?.customer_name ||
+                                                customers.find(
+                                                    (customer) =>
+                                                        customer.id === Number(form.customer_id),
+                                                )?.name ||
+                                                ""
+                                        }
+                                        autoComplete="off"
+                                        disabled={saving || optionsLoading}
+                                        onFocus={() => {
+                                            setCustomerDropdownOpen(true);
+                                        }}
+                                        onChange={(event) => {
+                                            setCustomerSearch(event.target.value);
+                                            setCustomerActiveIndex(-1);
+                                            setCustomerDropdownOpen(true);
+                                        }}
+                                        onKeyDown={(event) => {
+                                            if (event.key === "ArrowDown") {
+                                                event.preventDefault();
+                                                setCustomerDropdownOpen(true);
 
-        {customerDropdownOpen && (
-            <div className="site-customer-options">
-                {filteredCustomers.length > 0 ? (
-                    filteredCustomers.map((customer) => (
-                        <button
-                            type="button"
-                            key={customer.id}
-                            onMouseDown={(event) =>
-                                event.preventDefault()
-                            }
-                            onClick={() => {
-                                setField("customer_id", customer.id);
-                                setCustomerSearch("");
-                                setDebouncedCustomerSearch("");
-                                setCustomerDropdownOpen(false);
-                            }}
-                        >
-                            {customer.customer_name ||
-                                customer.name ||
-                                `Customer ${customer.id}`}
-                        </button>
-                    ))
-                ) : (
-                    <span>No matching customers found.</span>
-                )}
-            </div>
-        )}
-    </div>
+                                                setCustomerActiveIndex((current) =>
+                                                    filteredCustomers.length === 0
+                                                        ? -1
+                                                        : current < 0
+                                                            ? 0
+                                                            : Math.min(current + 1, filteredCustomers.length - 1)
+                                                );
+                                            } else if (event.key === "ArrowUp") {
+                                                event.preventDefault();
+                                                setCustomerActiveIndex((current) =>
+                                                    current <= 0
+                                                        ? 0
+                                                        : current - 1
+                                                );
+                                            } else if (event.key === "Enter" && customerDropdownOpen) {
+                                                event.preventDefault();
 
-    {!form.customer_id && (
-        <small>Please select a customer.</small>
-    )}
-</label>
+                                                const selectedCustomer = filteredCustomers[customerActiveIndex];
+
+                                                if (selectedCustomer) {
+                                                    setField("customer_id", selectedCustomer.id);
+                                                    setCustomerSearch("");
+                                                    setDebouncedCustomerSearch("");
+                                                    setCustomerActiveIndex(-1);
+                                                    setCustomerDropdownOpen(false);
+                                                }
+                                            } else if (event.key === "Escape") {
+                                                setCustomerDropdownOpen(false);
+                                                setCustomerActiveIndex(-1);
+                                            }
+                                        }}
+                                    />
+
+                                    {customerDropdownOpen && (
+                                        <div
+                                            className="site-customer-options"
+                                            ref={customerOptionsRef}
+                                        >
+                                            {filteredCustomers.length > 0 ? (
+                                                filteredCustomers.map((customer, index) => (
+                                                    <button
+                                                        type="button"
+                                                        style={{
+                                                            background:
+                                                                customerActiveIndex === index
+                                                                    ? "#e8f0fe"
+                                                                    : undefined,
+                                                        }}
+                                                        key={customer.id}
+                                                        onMouseDown={(event) =>
+                                                            event.preventDefault()
+                                                        }
+                                                        onClick={() => {
+                                                            setField("customer_id", customer.id);
+                                                            setCustomerSearch("");
+                                                            setDebouncedCustomerSearch("");
+                                                            setCustomerActiveIndex(-1);
+                                                            setCustomerDropdownOpen(false);
+                                                        }}
+                                                    >
+                                                        {customer.customer_name ||
+                                                            customer.name ||
+                                                            `Customer ${customer.id}`}
+                                                    </button>
+                                                ))
+                                            ) : (
+                                                <span>No matching customers found.</span>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {!form.customer_id && (
+                                    <small>Please select a customer.</small>
+                                )}
+                            </label>
 
                             {/* <label className="site-form-field">
                                 <span>Registered Location *</span>
@@ -817,7 +1109,116 @@ setCustomerDropdownOpen(false);
                             </label>
                             <label className="site-form-field">
                                 <span>City</span>
-                                <input value={form.city} onChange={(event) => setField("city", event.target.value)} />
+
+                                <div className="site-related-select" ref={citySelectRef}>
+                                    <input
+                                        type="text"
+                                        placeholder={
+                                            citiesLoading
+                                                ? "Loading Maharashtra cities..."
+                                                : "Search city..."
+                                        }
+                                        autoComplete="off"
+                                        value={citySearch || (cityDropdownOpen ? "" : form.city)}
+                                        disabled={saving || citiesLoading}
+                                        onFocus={() => {
+                                            setCityActiveIndex(-1);
+                                            setCityDropdownOpen(true);
+                                        }}
+                                        onChange={(event) => {
+                                            setCitySearch(event.target.value);
+                                            setCityActiveIndex(-1);
+                                            setCityDropdownOpen(true);
+                                            setField("city", event.target.value);
+                                        }}
+                                        onKeyDown={(event) => {
+                                            if (!cityDropdownOpen) {
+                                                if (event.key === "ArrowDown") {
+                                                    event.preventDefault();
+                                                    setCityDropdownOpen(true);
+                                                    setCitySearch("");
+                                                    setCityActiveIndex(0);
+                                                }
+                                                return;
+                                            }
+
+                                            if (event.key === "ArrowDown") {
+                                                event.preventDefault();
+                                                setCityActiveIndex((current) =>
+                                                    Math.min(current + 1, filteredCities.length - 1)
+                                                );
+                                            } else if (event.key === "ArrowUp") {
+                                                event.preventDefault();
+                                                setCityActiveIndex((current) =>
+                                                    Math.max(current - 1, 0)
+                                                );
+                                            } else if (event.key === "Enter") {
+                                                event.preventDefault();
+
+                                                const index = cityActiveIndex >= 0
+                                                    ? cityActiveIndex
+                                                    : 0;
+
+                                                const selectedCity = filteredCities[index];
+
+                                                if (selectedCity) {
+                                                    setField("city", selectedCity);
+                                                    setCitySearch("");
+                                                    setCityDropdownOpen(false);
+                                                    setCityActiveIndex(-1);
+                                                }
+                                            } else if (event.key === "Escape") {
+                                                setCityDropdownOpen(false);
+                                                setCityActiveIndex(-1);
+                                            }
+                                        }}
+                                        onBlur={() => {
+                                            // Mouse selection sathi dropdown focus maintain hoto.
+                                        }}
+                                    />
+
+                                    {cityDropdownOpen && (
+                                        <div
+                                            className="site-related-options"
+                                            ref={cityOptionsRef}
+                                        >
+                                            {filteredCities.length > 0 ? (
+                                                filteredCities.map((city, index) => (
+                                                    <button
+                                                        type="button"
+                                                        key={city}
+                                                        style={{
+                                                            background:
+                                                                cityActiveIndex === index
+                                                                    ? "#e8f0fe"
+                                                                    : undefined,
+                                                        }}
+                                                        onMouseDown={(event) =>
+                                                            event.preventDefault()
+                                                        }
+                                                        onMouseEnter={() =>
+                                                            setCityActiveIndex(index)
+                                                        }
+                                                        onClick={() => {
+                                                            setField("city", city);
+                                                            setCitySearch("");
+                                                            setCityDropdownOpen(false);
+                                                            setCityActiveIndex(-1);
+                                                        }}
+                                                    >
+                                                        {city}
+                                                    </button>
+                                                ))
+                                            ) : (
+                                                <span>
+                                                    {citiesLoading
+                                                        ? "Loading cities..."
+                                                        : "No matching cities found."}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
                             </label>
                             <label className="site-form-field">
                                 <span>PIN Code</span>
@@ -850,13 +1251,12 @@ setCustomerDropdownOpen(false);
                             <div className="site-form-grid">
                                 <label className="site-form-field">
                                     <span>Site Location Name</span>
-                                    <div className="site-related-select">
+                                    <div className="site-related-select" ref={locationSelectRef}>
                                         <input
                                             value={locationDropdownOpen ? locationSearch : (form.site_location_name || locationSearch)}
                                             placeholder="Search or enter site location..."
                                             autoComplete="off"
                                             onFocus={() => {
-                                                setLocationSearch(form.site_location_name || "");
                                                 setLocationDropdownOpen(true);
                                             }}
                                             onChange={(event) => {
@@ -864,14 +1264,79 @@ setCustomerDropdownOpen(false);
                                                 setField("site_location_name", event.target.value);
                                                 setLocationDropdownOpen(true);
                                             }}
+                                            onKeyDown={(event) => {
+                                                if (event.key === "ArrowDown") {
+                                                    event.preventDefault();
+                                                    setLocationDropdownOpen(true);
+
+                                                    setLocationActiveIndex((current) =>
+                                                        filteredLocations.length === 0
+                                                            ? -1
+                                                            : current < 0
+                                                                ? 0
+                                                                : Math.min(current + 1, filteredLocations.length)
+                                                    );
+                                                } else if (event.key === "ArrowUp") {
+                                                    event.preventDefault();
+
+                                                    setLocationActiveIndex((current) =>
+                                                        current <= 0
+                                                            ? 0
+                                                            : current - 1
+                                                    );
+                                                } else if (event.key === "Enter" && locationDropdownOpen) {
+                                                    event.preventDefault();
+
+                                                    if (locationActiveIndex === 0) {
+                                                        setField(
+                                                            "site_location_name",
+                                                            locationSearch.trim()
+                                                        );
+                                                        setLocationSearch(locationSearch.trim());
+                                                        setLocationDropdownOpen(false);
+                                                        setLocationActiveIndex(-1);
+                                                        return;
+                                                    }
+
+                                                    const selectedLocation =
+                                                        filteredLocations[locationActiveIndex - 1];
+
+                                                    if (selectedLocation) {
+                                                        const name = getLocationName(selectedLocation);
+
+                                                        setField("site_location_name", name);
+
+                                                        const address = getLocationAddress(selectedLocation);
+                                                        if (address) {
+                                                            setField("site_location_address", address);
+                                                        }
+
+                                                        setLocationSearch(name);
+                                                        setLocationDropdownOpen(false);
+                                                        setLocationActiveIndex(-1);
+                                                    }
+                                                } else if (event.key === "Escape") {
+                                                    setLocationDropdownOpen(false);
+                                                    setLocationActiveIndex(-1);
+                                                }
+                                            }}
                                             onBlur={() => {
                                                 // Option clicks use onMouseDown to keep focus until selection.
                                             }}
                                         />
                                         {locationDropdownOpen && (
-                                            <div className="site-related-options">
+                                            <div
+                                                className="site-related-options"
+                                                ref={locationOptionsRef}
+                                            >
                                                 <button
                                                     type="button"
+                                                    style={{
+                                                        background:
+                                                            locationActiveIndex === 0
+                                                                ? "#e8f0fe"
+                                                                : undefined,
+                                                    }}
                                                     onMouseDown={(event) => event.preventDefault()}
                                                     onClick={() => {
                                                         setField("site_location_name", locationSearch.trim());
@@ -880,9 +1345,15 @@ setCustomerDropdownOpen(false);
                                                 >
                                                     Use manual location
                                                 </button>
-                                                {filteredLocations.map((location) => (
+                                                {filteredLocations.map((location, index) => (
                                                     <button
                                                         type="button"
+                                                        style={{
+                                                            background:
+                                                                locationActiveIndex === index + 1
+                                                                    ? "#e8f0fe"
+                                                                    : undefined,
+                                                        }}
                                                         key={location.id}
                                                         onMouseDown={(event) => event.preventDefault()}
                                                         onClick={() => {
@@ -892,6 +1363,7 @@ setCustomerDropdownOpen(false);
                                                             if (address) setField("site_location_address", address);
                                                             setLocationSearch(name);
                                                             setLocationDropdownOpen(false);
+                                                            setLocationActiveIndex(-1);
                                                         }}
                                                     >
                                                         {getLocationName(location)}
@@ -929,8 +1401,8 @@ setCustomerDropdownOpen(false);
                                     {resolvingMap
                                         ? "Resolving map link..."
                                         : form.site_location_latitude != null && form.site_location_longitude != null
-                                          ? `Coordinates: ${form.site_location_latitude}, ${form.site_location_longitude}`
-                                          : "Paste a Google Maps URL. Short links are resolved through the backend endpoint."}
+                                            ? `Coordinates: ${form.site_location_latitude}, ${form.site_location_longitude}`
+                                            : "Paste a Google Maps URL. Short links are resolved through the backend endpoint."}
                                 </small>
                             </div>
                         )}

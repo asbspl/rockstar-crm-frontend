@@ -102,44 +102,55 @@ final class FieldTrackingQueueDb extends SQLiteOpenHelper {
         );
     }
 
-    synchronized boolean enqueue(JSONObject point, int maximumSize) {
-        SQLiteDatabase database = getWritableDatabase();
-        database.beginTransaction();
-        try {
-            String pointId = point.optString("device_point_id", "");
-            if (!pointId.isEmpty()) {
-                try (Cursor cursor = database.rawQuery(
-                    "SELECT 1 FROM " + TABLE_NAME + " WHERE device_point_id = ? LIMIT 1",
-                    new String[] { pointId }
-                )) {
-                    if (cursor.moveToFirst()) {
-                        database.setTransactionSuccessful();
-                        return true;
-                    }
+synchronized boolean enqueue(JSONObject point, int maximumSize) {
+    SQLiteDatabase database = getWritableDatabase();
+    database.beginTransaction();
+
+    try {
+        String pointId = point.optString("device_point_id", "");
+
+        // Prevent duplicate GPS points.
+        if (!pointId.isEmpty()) {
+            try (Cursor cursor = database.rawQuery(
+                "SELECT 1 FROM " + TABLE_NAME
+                    + " WHERE device_point_id = ? LIMIT 1",
+                new String[] { pointId }
+            )) {
+                if (cursor.moveToFirst()) {
+                    database.setTransactionSuccessful();
+                    return true;
                 }
             }
-
-            int count;
-            try (Cursor cursor = database.rawQuery(
-                "SELECT COUNT(*) FROM " + TABLE_NAME, null
-            )) {
-                count = cursor.moveToFirst() ? cursor.getInt(0) : 0;
-            }
-            if (count >= maximumSize) return false;
-
-            ContentValues values = new ContentValues();
-            values.put("payload", point.toString());
-            if (!pointId.isEmpty()) values.put("device_point_id", pointId);
-            if (database.insertOrThrow(TABLE_NAME, null, values) < 0) {
-                throw new IllegalStateException("The GPS point could not be queued.");
-            }
-            database.setTransactionSuccessful();
-            return true;
-        } finally {
-            database.endTransaction();
         }
-    }
 
+        // Do not stop GPS collection just because the phone is offline.
+        // Keep saving points until device storage is available.
+        ContentValues values = new ContentValues();
+        values.put("payload", point.toString());
+
+        if (!pointId.isEmpty()) {
+            values.put("device_point_id", pointId);
+        }
+
+        long insertedId = database.insertOrThrow(
+            TABLE_NAME,
+            null,
+            values
+        );
+
+        if (insertedId < 0) {
+            throw new IllegalStateException(
+                "The GPS point could not be queued."
+            );
+        }
+
+        database.setTransactionSuccessful();
+        return true;
+
+    } finally {
+        database.endTransaction();
+    }
+}
     synchronized List<QueueItem> getBatch(int maximumSize) {
         List<QueueItem> items = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(

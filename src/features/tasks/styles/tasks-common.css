@@ -1426,3 +1426,263 @@ button:disabled {
     opacity: 0.6;
     cursor: not-allowed;
 }
+
+.team-task-view-btn{
+    border: 1px solid;
+}
+.team-task-view-btn .bi-eye{
+    padding: 0px 3px 0px 0px !important;
+}
+
+/* In Progress Stat Card */
+.team-task-stat-card.progress, .task-report-card.progress  {
+    background: #ffffff;
+    /* border: 1px solid #bfdbfe; */
+    /* border-left: 4px solid #2563eb; */
+    border-radius: 10px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    min-height: 100px;
+    transition: all 0.2s ease;
+}
+
+.team-task-stat-card.progress span , .task-report-card.progress span {
+    color: #78859a;
+}
+
+.team-task-stat-card.progress strong, .task-report-card.progress strong {
+    color: #737cd0;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+
+
+
+
+/* ============================================================
+   TASK REPORTS - FILTER SECTION
+============================================================ */
+
+.task-reports-page .task-reports-filters {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 20px;
+    margin: 20px 0 24px;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+/* Employee filter */
+
+.task-reports-page .task-reports-filters > div:has(#report-employee) {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 280px;
+    min-width: 240px;
+}
+
+.task-reports-page .task-reports-filters label {
+    display: block;
+    margin: 0;
+    color: #374151;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+/* Employee dropdown */
+
+.task-reports-page #report-employee {
+    width: 100%;
+    height: 44px;
+    padding: 0 36px 0 13px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    background-color: #fff;
+    color: #1f2937;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.task-reports-page #report-employee:hover {
+    border-color: #9ca3af;
+}
+
+.task-reports-page #report-employee:focus {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+/* Date filters */
+
+.task-reports-page .task-reports-filters > div:not(:has(#report-employee)) {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.task-reports-page #report-from-date,
+.task-reports-page #report-to-date {
+    height: 44px;
+    min-width: 155px;
+    padding: 0 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    background: #fff;
+    color: #1f2937;
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.task-reports-page #report-from-date:focus,
+.task-reports-page #report-to-date:focus {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+/* Clear and Refresh buttons */
+
+.task-reports-page .task-reports-filters > button {
+    height: 44px;
+    padding: 0 17px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    background: #fff;
+    color: #374151;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.task-reports-page .task-reports-filters > button:hover:not(:disabled) {
+    border-color: #2563eb;
+    background: #eff6ff;
+    color: #1d4ed8;
+}
+
+.task-reports-page .task-reports-filters > button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.task-reports-page .task-reports-filters > button i {
+    margin-right: 6px;
+}
+
+/* Responsive */
+
+@media (max-width: 900px) {
+    .task-reports-page .task-reports-filters {
+        gap: 12px;
+    }
+
+    .task-reports-page .task-reports-filters > div:has(#report-employee) {
+        width: 100%;
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 600px) {
+    .task-reports-page .task-reports-filters {
+        padding: 14px;
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .task-reports-page .task-reports-filters > div,
+    .task-reports-page .task-reports-filters > div:has(#report-employee) {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .task-reports-page #report-from-date,
+    .task-reports-page #report-to-date,
+    .task-reports-page .task-reports-filters > button {
+        width: 100%;
+    }
+}
+
+.task-notification-category{
+       font-size: smaller;
+    color: #454545;
+
+}
+
+
+/* ================================
+   TASKS PAGINATION
+================================ */
+
+.team-tasks-pagination {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    flex-wrap: wrap;
+    padding: 18px 0;
+}
+
+.team-tasks-pagination-info {
+    color: #64748b;
+    font-size: 13px;
+}
+
+.team-tasks-pagination-buttons,
+.team-tasks-pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.team-tasks-pagination-buttons button,
+.team-tasks-page-btn {
+    min-width: 36px;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 7px;
+    background: #fff;
+    color: #334155;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.team-tasks-pagination-buttons button.active,
+.team-tasks-page-btn.active {
+    background: #2563eb;
+    color: #fff;
+    border-color: #2563eb;
+}
+
+.team-tasks-pagination-buttons button:disabled,
+.team-tasks-page-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.team-tasks-pagination-buttons button:hover:not(:disabled):not(.active),
+.team-tasks-page-btn:hover:not(:disabled):not(.active) {
+    background: #f1f5f9;
+}
+
+@media (max-width: 576px) {
+    .team-tasks-pagination {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}

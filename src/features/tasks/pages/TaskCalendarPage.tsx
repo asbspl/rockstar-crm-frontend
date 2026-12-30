@@ -5,13 +5,20 @@ import { getTaskCalendar } from "../api/tasks.api";
 import type { Task, TaskPriority, TaskStatus } from "../types/tasks.types";
 import "../styles/tasks-common.css";
 
-
 export default function TaskCalendarPage() {
     const navigate = useNavigate();
 
+    const getLocalDateString = (date: Date) => {
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, "0");
+        const d = String(date.getDate()).padStart(2, "0");
+
+        return `${y}-${m}-${d}`;
+    };
+
     const [currentDate, setCurrentDate] = useState(new Date());
     const [selectedDate, setSelectedDate] = useState(
-        new Date().toISOString().slice(0, 10)
+        getLocalDateString(new Date())
     );
 
     const [tasks, setTasks] = useState<Task[]>([]);
@@ -25,14 +32,6 @@ export default function TaskCalendarPage() {
         month: "long",
         year: "numeric",
     });
-
-    const getLocalDateString = (date: Date) => {
-        const y = date.getFullYear();
-        const m = String(date.getMonth() + 1).padStart(2, "0");
-        const d = String(date.getDate()).padStart(2, "0");
-
-        return `${y}-${m}-${d}`;
-    };
 
     const loadCalendarTasks = useCallback(async () => {
         try {
@@ -90,20 +89,72 @@ export default function TaskCalendarPage() {
     const tasksByDate = useMemo(() => {
         const grouped: Record<string, Task[]> = {};
 
+        const monthStart = new Date(year, month, 1);
+        const monthEnd = new Date(year, month + 1, 0);
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
         tasks.forEach((task) => {
             if (!task.due_date) return;
 
-            const dateKey = task.due_date.slice(0, 10);
-
-            if (!grouped[dateKey]) {
-                grouped[dateKey] = [];
+            // Option B: Parent task complete zala tar saglyanna hide.
+            if (task.status === "Completed" || task.completed_at) {
+                return;
             }
 
-            grouped[dateKey].push(task);
+            // Backend kadun current employee chi assignment date.
+            const assignedAt = (task as any).calendar_assigned_at;
+
+            if (!assignedAt) return;
+
+const assignedDate = new Date(assignedAt);
+assignedDate.setHours(0, 0, 0, 0);
+
+const dueDate = new Date(task.due_date);
+dueDate.setHours(0, 0, 0, 0);
+
+            if (
+                Number.isNaN(assignedDate.getTime()) ||
+                Number.isNaN(dueDate.getTime())
+            ) {
+                return;
+            }
+
+            // Task assignment date chya adhi show honar nahi.
+            const displayStart =
+                assignedDate > monthStart ? assignedDate : monthStart;
+
+            // Due date nantar incomplete task aajparyant show hoil.
+            const effectiveEnd =
+                dueDate > today ? dueDate : today;
+
+            const displayEnd =
+                effectiveEnd < monthEnd ? effectiveEnd : monthEnd;
+
+            if (displayStart > displayEnd) return;
+
+            const current = new Date(displayStart);
+
+            while (current <= displayEnd) {
+                const dateKey = getLocalDateString(current);
+
+                if (!grouped[dateKey]) {
+                    grouped[dateKey] = [];
+                }
+
+                if (!grouped[dateKey].some(
+                    (item) => item.id === task.id
+                )) {
+                    grouped[dateKey].push(task);
+                }
+
+                current.setDate(current.getDate() + 1);
+            }
         });
 
         return grouped;
-    }, [tasks]);
+    }, [tasks, year, month]);
 
     const selectedTasks = tasksByDate[selectedDate] || [];
 
@@ -163,7 +214,7 @@ export default function TaskCalendarPage() {
             <div className="task-calendar-header">
                 <div>
                     <h1>Task Calendar</h1>
-                    <p>View your tasks by their due dates.</p>
+                    <p>View your assigned and pending tasks.</p>
                 </div>
 
                 <button
@@ -325,7 +376,7 @@ export default function TaskCalendarPage() {
                         <div className="task-calendar-empty">
                             <i className="bi bi-calendar-x" />
                             <h3>No Tasks</h3>
-                            <p>No tasks due on this date.</p>
+                            <p>No tasks assigned or pending on this date.</p>
                         </div>
                     ) : (
                         <div className="task-calendar-task-list">

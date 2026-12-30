@@ -2,6 +2,7 @@ import {
     useCallback,
     useEffect,
     useMemo,
+    useRef,
     useState,
     type FormEvent,
 } from "react";
@@ -257,6 +258,7 @@ type SearchableDropdownProps = {
     options: SearchDropdownOption[];
     value: number;
     placeholder: string;
+    storageKey: string;
     disabled?: boolean;
     required?: boolean;
     onChange: (id: number) => void;
@@ -266,13 +268,46 @@ function SearchableDropdown({
     options,
     value,
     placeholder,
+    storageKey,
     disabled = false,
     required = false,
     onChange,
 }: SearchableDropdownProps) {
     const [open, setOpen] = useState(false);
-    const [search, setSearch] = useState("");
-    const [debouncedSearch, setDebouncedSearch] = useState("");
+const [activeIndex, setActiveIndex] = useState(0);
+const activeOptionRef = useRef<HTMLButtonElement | null>(null);
+
+    const [search, setSearch] = useState(() => {
+    try {
+        return sessionStorage.getItem(storageKey) || "";
+    } catch {
+        return "";
+    }
+});
+
+
+useEffect(() => {
+    try {
+        if (search) {
+            sessionStorage.setItem(storageKey, search);
+        } else {
+            sessionStorage.removeItem(storageKey);
+        }
+    } catch (error) {
+        console.error("Unable to save dropdown search:", error);
+    }
+}, [search, storageKey]);
+const [debouncedSearch, setDebouncedSearch] = useState(() => {
+    try {
+        return (
+            sessionStorage.getItem(storageKey) || ""
+        ).trim().toLowerCase();
+    } catch {
+        return "";
+    }
+});
+
+
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -290,31 +325,94 @@ function SearchableDropdown({
         );
     }, [options, debouncedSearch]);
 
+    useEffect(() => {
+    if (!open) return;
+
+    activeOptionRef.current?.scrollIntoView({
+        block: "nearest",
+        behavior: "smooth",
+    });
+}, [activeIndex, open]);
+
     const selectedOption = options.find(
         (option) => option.id === value
     );
 
     return (
         <div style={{ position: "relative", width: "100%" }}>
-            <input
-                required={required}
-                disabled={disabled}
-                autoComplete="off"
-                placeholder={placeholder}
-                value={open ? search : selectedOption?.label || ""}
-                onFocus={() => {
-                    setSearch("");
-                    setDebouncedSearch("");
-                    setOpen(true);
-                }}
-                onChange={(event) => {
-                    setSearch(event.target.value);
-                    setOpen(true);
-                }}
-                onBlur={() => {
-                    setTimeout(() => setOpen(false), 150);
-                }}
-            />
+<input
+    required={required}
+    disabled={disabled}
+    autoComplete="off"
+    placeholder={placeholder}
+    value={open || search ? search : selectedOption?.label || ""}
+    onFocus={() => {
+        setOpen(true);
+    }}
+    onChange={(event) => {
+        setSearch(event.target.value);
+        setActiveIndex(0);
+        setOpen(true);
+    }}
+    onKeyDown={(event) => {
+        if (event.key === "ArrowDown") {
+            event.preventDefault();
+
+            if (!open) {
+                setOpen(true);
+                setActiveIndex(0);
+                return;
+            }
+
+            setActiveIndex((current) =>
+                filteredOptions.length === 0
+                    ? 0
+                    : (current + 1) % filteredOptions.length
+            );
+        }
+
+        if (event.key === "ArrowUp") {
+            event.preventDefault();
+
+            if (!open) {
+                setOpen(true);
+                setActiveIndex(
+                    Math.max(0, filteredOptions.length - 1)
+                );
+                return;
+            }
+
+            setActiveIndex((current) =>
+                filteredOptions.length === 0
+                    ? 0
+                    : (
+                        current - 1 + filteredOptions.length
+                    ) % filteredOptions.length
+            );
+        }
+
+        if (event.key === "Enter" && open) {
+            event.preventDefault();
+
+            const selectedOption = filteredOptions[activeIndex];
+
+            if (selectedOption) {
+                onChange(selectedOption.id);
+                setSearch("");
+                setDebouncedSearch("");
+                setActiveIndex(0);
+                setOpen(false);
+            }
+        }
+
+        if (event.key === "Escape") {
+            setOpen(false);
+        }
+    }}
+    onBlur={() => {
+        setTimeout(() => setOpen(false), 150);
+    }}
+/>
 
             {open && !disabled && (
                 <div
@@ -333,33 +431,37 @@ function SearchableDropdown({
                     }}
                 >
                     {filteredOptions.length > 0 ? (
-                        filteredOptions.map((option) => (
-                            <button
-                                key={option.id}
+                        filteredOptions.map((option, index) => (
+                           <button
+    key={option.id}
+    ref={index === activeIndex ? activeOptionRef : null}
                                 type="button"
                                 onMouseDown={(event) =>
                                     event.preventDefault()
                                 }
-                                onClick={() => {
-                                    onChange(option.id);
-                                    setSearch("");
-                                    setDebouncedSearch("");
-                                    setOpen(false);
-                                }}
-                                style={{
-                                    display: "block",
-                                    width: "100%",
-                                    padding: "9px 12px",
-                                    border: 0,
-                                    background:
-                                        option.id === value
-                                            ? "#eff6ff"
-                                            : "#fff",
-                                    textAlign: "left",
-                                    cursor: "pointer",
-                                    fontSize: 13,
-                                    color: "#334155",
-                                }}
+onClick={() => {
+    onChange(option.id);
+    setSearch("");
+    setDebouncedSearch("");
+    setActiveIndex(0);
+    setOpen(false);
+}}
+style={{
+    display: "block",
+    width: "100%",
+    padding: "9px 12px",
+    border: 0,
+    background:
+        index === activeIndex
+            ? "#dbeafe"
+            : option.id === value
+                ? "#eff6ff"
+                : "#fff",
+    textAlign: "left",
+    cursor: "pointer",
+    fontSize: 13,
+    color: "#334155",
+}}
                             >
                                 {option.label}
                             </button>
@@ -413,7 +515,15 @@ export default function RateMatrixManagementPage() {
 
     const [optionsLoading, setOptionsLoading] = useState(true);
 
-    const [search, setSearch] = useState("");
+const [search, setSearch] = useState(() => {
+    try {
+        return sessionStorage.getItem(
+            "rate_matrix_list_search"
+        ) || "";
+    } catch {
+        return "";
+    }
+});
     const [page, setPage] = useState(1);
     const [limit, setLimit] = useState(10);
     const [total, setTotal] = useState(0);
@@ -650,6 +760,22 @@ export default function RateMatrixManagementPage() {
             cancelled = true;
         };
     }, []);
+    useEffect(() => {
+    try {
+        if (search) {
+            sessionStorage.setItem(
+                "rate_matrix_list_search",
+                search
+            );
+        } else {
+            sessionStorage.removeItem(
+                "rate_matrix_list_search"
+            );
+        }
+    } catch (error) {
+        console.error("Unable to save Rate Matrix search:", error);
+    }
+}, [search]);
 
     const filteredCustomers = useMemo(() => {
         if (!form.client_id) return [];
@@ -1183,6 +1309,7 @@ function handleSiteChange(value: string) {
                                     placeholder={
                                         optionsLoading ? "Loading clients..." : "Select Client"
                                     }
+                                    storageKey="rate_matrix_client_search"
                                     required
                                     onChange={(clientId) => {
                                         setForm((current) => ({
@@ -1207,6 +1334,7 @@ function handleSiteChange(value: string) {
                                             ? "Select Client First"
                                             : "Select Customer"
                                     }
+                                    storageKey="rate_matrix_customer_search"
                                     disabled={!form.client_id}
                                     required
                                     onChange={(customerId) => {
@@ -1231,6 +1359,7 @@ function handleSiteChange(value: string) {
                                             ? "Select Customer First"
                                             : "Select Site"
                                     }
+                                    storageKey="rate_matrix_site_search"
                                     disabled={!form.customer_id}
                                     required
                                     onChange={(siteId) =>
@@ -1260,6 +1389,7 @@ function handleSiteChange(value: string) {
                                     options={productDropdownOptions}
                                     value={form.product_id}
                                     placeholder="Select Product"
+                                    storageKey="rate_matrix_product_search"
                                     required
                                     onChange={(productId) =>
                                         handleProductChange(String(productId))

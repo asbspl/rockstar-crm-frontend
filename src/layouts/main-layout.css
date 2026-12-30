@@ -873,3 +873,19 @@
     width: 260px;
   }
 }
+
+/* ==========================================
+   UNREAD NOTIFICATION DOT
+========================================== */
+
+.crm-notification-dot {
+    width: 9px;
+    height: 9px;
+    min-width: 9px;
+    border-radius: 50%;
+    background-color: #ef4444;
+    display: inline-block;
+    margin-left: auto;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.12);
+    flex-shrink: 0;
+}

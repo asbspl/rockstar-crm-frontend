@@ -10,6 +10,7 @@ import {
 import apiClient from "../../../api/client";
 import { useAuthContext } from "../../../contexts/useAuthContext";
 import "./OrderManagementPage.css";
+import html2pdf from "html2pdf.js";
 
 import createProformaInvoice from "./ProformaInvoice";
 import createDeliveryChallan from "./DeliveryChallan";
@@ -22,6 +23,9 @@ import {
     deleteOrder,
     getOrder,
     getOrders,
+        saveDeliveryChallanPdf,
+    getDeliveryChallanPdf,
+
     saveDispatch,
     sendOrderEmail,
     updateOrder,
@@ -122,6 +126,7 @@ type RateMatrixRow = {
 };
 
 const PAGE_SIZES = [10, 25, 50, 100];
+const ORDER_CREATE_DRAFT_KEY = "rockstar_order_create_draft";
 
 const ORDER_STATUSES: OrderStatus[] = [
     "Draft",
@@ -194,7 +199,7 @@ function localDate(date: Date): string {
 
 
 function emptyForm(): OrderForm {
-const today = new Date();
+    const today = new Date();
 
     return {
         company_id: 1,
@@ -712,7 +717,7 @@ export default function OrderManagementPage() {
     const [limit, setLimit] = useState(10);
     const [statusFilter, setStatusFilter] = useState("All");
     const [dispatchFilter, setDispatchFilter] = useState("All");
-const [dateFilterDate, setDateFilterDate] = useState("");
+    const [dateFilterDate, setDateFilterDate] = useState("");
 
     const [total, setTotal] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
@@ -727,6 +732,34 @@ const [dateFilterDate, setDateFilterDate] = useState("");
     const [mode, setMode] = useState<Mode | null>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
     const [form, setForm] = useState<OrderForm>(emptyForm);
+    // Automatically save Create Order form as draft
+useEffect(() => {
+    if (mode !== "create") {
+        return;
+    }
+
+    const draft = {
+        form: {
+            ...form,
+            image1: null,
+            image2: null,
+            image3: null,
+            image4: null,
+        },
+        commentType,
+        customComment,
+        savedAt: new Date().toISOString(),
+    };
+
+    try {
+        localStorage.setItem(
+            ORDER_CREATE_DRAFT_KEY,
+            JSON.stringify(draft)
+        );
+    } catch (error) {
+        console.error("Unable to save Order draft:", error);
+    }
+}, [mode, form, commentType, customComment]);
     const [orderToDelete, setOrderToDelete] = useState<Order | null>(null);
 
     const [dispatchOrder, setDispatchOrder] = useState<Order | null>(null);
@@ -754,36 +787,36 @@ const [dateFilterDate, setDateFilterDate] = useState("");
     }, [openActionId]);
 
 
-const loadOrders = useCallback(async () => {
-    setLoading(true);
-    setError("");
+    const loadOrders = useCallback(async () => {
+        setLoading(true);
+        setError("");
 
-    try {
-        const result = await getOrders({
-            page,
-            limit,
-            search: search.trim(),
-            status: statusFilter,
-            dispatch: dispatchFilter,
-            activityDate: dateFilterDate || undefined,
-        });
+        try {
+            const result = await getOrders({
+                page,
+                limit,
+                search: search.trim(),
+                status: statusFilter,
+                dispatch: dispatchFilter,
+                activityDate: dateFilterDate || undefined,
+            });
 
-        setOrders(result.data);
-        setTotal(result.pagination.total);
-        setTotalPages(result.pagination.totalPages);
-    } catch (err) {
-        setError(errorMessage(err, "Unable to load orders."));
-    } finally {
-        setLoading(false);
-    }
-}, [
-    page,
-    limit,
-    search,
-    statusFilter,
-    dispatchFilter,
-    dateFilterDate,
-]);
+            setOrders(result.data);
+            setTotal(result.pagination.total);
+            setTotalPages(result.pagination.totalPages);
+        } catch (err) {
+            setError(errorMessage(err, "Unable to load orders."));
+        } finally {
+            setLoading(false);
+        }
+    }, [
+        page,
+        limit,
+        search,
+        statusFilter,
+        dispatchFilter,
+        dateFilterDate,
+    ]);
 
 
     type EmployeeOption = {
@@ -1163,17 +1196,31 @@ const loadOrders = useCallback(async () => {
         form.site_id,
     ]);
 
-    const selectedCustomerSite = useMemo(() => {
-        const siteName = form.customer_site_name.trim().toLowerCase();
+const selectedCustomerSite = useMemo(() => {
+    const siteId = Number(form.site_id);
 
-        if (!siteName) {
-            return undefined;
-        }
-
+    // First priority: exact site ID
+    if (siteId > 0) {
         return customerSites.find(
-            (site) => site.site_name.trim().toLowerCase() === siteName
+            (site) => Number(site.id) === siteId
         );
-    }, [customerSites, form.customer_site_name]);
+    }
+
+    // Fallback for old records without site ID
+    const siteName = form.customer_site_name.trim().toLowerCase();
+
+    if (!siteName) {
+        return undefined;
+    }
+
+    return customerSites.find(
+        (site) => site.site_name.trim().toLowerCase() === siteName
+    );
+}, [
+    customerSites,
+    form.site_id,
+    form.customer_site_name,
+]);
 
     const selectedSiteLocation = useMemo(() => {
         if (!selectedCustomerSite) {
@@ -1350,18 +1397,82 @@ const loadOrders = useCallback(async () => {
         setMode(null);
         setError("");
     }
-    function addOrder() {
-        setError("");
-        setNotice("");
-        setSelectedId(null);
+function addOrder() {
+    setError("");
+    setNotice("");
+    setSelectedId(null);
 
-        setForm(emptyForm());
+    const defaultForm = emptyForm();
 
-        setCommentType("Looking forward for your business.");
+    try {
+        const savedDraft = localStorage.getItem(
+            ORDER_CREATE_DRAFT_KEY
+        );
+
+        if (savedDraft) {
+            const parsedDraft = JSON.parse(savedDraft);
+
+            if (
+                parsedDraft.form &&
+                typeof parsedDraft.form === "object"
+            ) {
+                const restoredForm: OrderForm = {
+                    ...defaultForm,
+                    ...parsedDraft.form,
+
+                    items:
+                        Array.isArray(parsedDraft.form.items) &&
+                        parsedDraft.form.items.length > 0
+                            ? parsedDraft.form.items
+                            : [{ ...emptyLine }],
+
+                    // File objects cannot be restored from localStorage
+                    image1: null,
+                    image2: null,
+                    image3: null,
+                    image4: null,
+                };
+
+                setForm(restoredForm);
+
+                setCommentType(
+                    parsedDraft.commentType ||
+                    "Looking forward for your business."
+                );
+
+                setCustomComment(
+                    parsedDraft.customComment || ""
+                );
+            } else {
+                setForm(defaultForm);
+                setCommentType(
+                    "Looking forward for your business."
+                );
+                setCustomComment("");
+            }
+        } else {
+            setForm(defaultForm);
+
+            setCommentType(
+                "Looking forward for your business."
+            );
+
+            setCustomComment("");
+        }
+    } catch (error) {
+        console.error("Unable to restore Order draft:", error);
+
+        setForm(defaultForm);
+
+        setCommentType(
+            "Looking forward for your business."
+        );
+
         setCustomComment("");
-
-        setMode("create");
     }
+
+    setMode("create");
+}
 
     async function editOrder(order: Order) {
         setError("");
@@ -1690,10 +1801,16 @@ const loadOrders = useCallback(async () => {
                 await updateOrder(selectedId!, payload);
             }
 
-            const savedMode = mode;
+const savedMode = mode;
 
-            resetForm();
-            await loadOrders();
+// Clear draft only after successful Create Order API response
+if (savedMode === "create") {
+    localStorage.removeItem(ORDER_CREATE_DRAFT_KEY);
+}
+
+resetForm();
+
+await loadOrders();
 
 
             setNotice(
@@ -2016,6 +2133,8 @@ const loadOrders = useCallback(async () => {
         return true;
     }
 
+
+
     async function printDocument(
         order: Order,
         type: "PI" | "DC"
@@ -2028,32 +2147,238 @@ const loadOrders = useCallback(async () => {
             return;
         }
 
-        const printWindow = window.open(
-            "",
-            "_blank",
-            "width=1000,height=800"
-        );
+        const printWindow = window.open("", "_blank");
 
         if (!printWindow) {
-            setError(
-                "Please allow pop-ups to print this document."
-            );
+            setError("Please allow pop-ups to open this document.");
             return;
         }
 
         try {
             const detailedOrder = await getOrder(order.id);
 
-            if (
-                type === "DC" &&
-                !validateDispatchDetails(detailedOrder, "print")
-            ) {
+            if (type === "DC" && !validateDispatchDetails(detailedOrder, "print")) {
                 printWindow.close();
                 return;
             }
 
             const html = getDocumentHtml(detailedOrder, type);
 
+            if (type === "DC") {
+                // Use the complete original HTML document.
+                const pdfContainer = document.createElement("div");
+
+                pdfContainer.style.position = "fixed";
+                pdfContainer.style.left = "-10000px";
+                pdfContainer.style.top = "0";
+                pdfContainer.style.width = "194mm";
+                pdfContainer.style.background = "#ffffff";
+
+                // Extract original document styles.
+                const parser = new DOMParser();
+                const parsedDocument = parser.parseFromString(
+                    html,
+                    "text/html"
+                );
+
+                const originalDocument =
+                    parsedDocument.querySelector("main.document");
+
+                if (!originalDocument) {
+                    throw new Error(
+                        "Delivery Challan HTML structure is missing."
+                    );
+                }
+
+                const styleElement = document.createElement("style");
+
+                styleElement.textContent = Array.from(
+                    parsedDocument.querySelectorAll("style")
+                )
+                    .map((style) => style.textContent || "")
+                    .join("\n");
+
+                document.head.appendChild(styleElement);
+
+                const pdfElement = originalDocument.cloneNode(true) as HTMLElement;
+
+                pdfElement.style.width = "194mm";
+                pdfElement.style.maxWidth = "194mm";
+                pdfElement.style.margin = "0";
+                pdfElement.style.background = "#ffffff";
+
+                pdfContainer.appendChild(pdfElement);
+                document.body.appendChild(pdfContainer);
+
+                try {
+                    // Wait for logo and other images.
+                    await Promise.all(
+                        Array.from(pdfContainer.querySelectorAll("img")).map(
+                            async (img) => {
+                                img.src = new URL(
+                                    img.getAttribute("src") || "",
+                                    window.location.origin
+                                ).href;
+
+                                if (!img.complete) {
+                                    await new Promise<void>((resolve) => {
+                                        img.onload = () => resolve();
+                                        img.onerror = () => resolve();
+                                    });
+                                }
+
+                                if (img.naturalWidth > 0) {
+                                    try {
+                                        await img.decode();
+                                    } catch {
+                                        // Continue
+                                    }
+                                }
+                            }
+                        )
+                    );
+
+                    if (document.fonts) {
+                        await document.fonts.ready;
+                    }
+
+                    const safeName = String(
+                        detailedOrder.dcsno || "DC"
+                    )
+                        .trim()
+                        .replace(/[^a-zA-Z0-9-_]/g, "_");
+
+                    const pdfFileName = `Delivery Challan ${safeName}.pdf`;
+
+const pdfWorker = html2pdf()
+    .set({
+        filename: pdfFileName,
+        margin: [8, 8, 8, 8],
+        image: {
+            type: "jpeg",
+            quality: 1,
+        },
+        html2canvas: {
+            scale: 3,
+            useCORS: true,
+            backgroundColor: "#ffffff",
+            logging: false,
+            windowWidth: 1100,
+        },
+        jsPDF: {
+            unit: "mm",
+            format: "a4",
+            orientation: "portrait",
+        },
+    })
+    .from(pdfElement)
+    .toPdf();
+
+const pdf = await pdfWorker.get("pdf");
+
+if (!pdf) {
+    throw new Error("PDF object not available.");
+}
+
+pdf.setProperties({
+    title: `Delivery Challan ${safeName}`,
+});
+
+const pdfBase64 = pdf.output("datauristring").split(",")[1];
+
+await saveDeliveryChallanPdf(order.id, pdfBase64);
+
+const pdfResponse = await getDeliveryChallanPdf(order.id);
+
+const pdfBlob = new Blob([pdfResponse], {
+    type: "application/pdf"
+});
+
+const pdfUrl = URL.createObjectURL(pdfBlob);
+
+printWindow.document.open();
+
+printWindow.document.write(`
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>${pdfFileName}</title>
+        <style>
+            * {
+                box-sizing: border-box;
+            }
+
+            body {
+                margin: 0;
+                font-family: Arial, sans-serif;
+                background: #e5e7eb;
+            }
+
+            .toolbar {
+                height: 52px;
+                background: #ffffff;
+                display: flex;
+                align-items: center;
+                justify-content: flex-end;
+                padding: 8px 20px;
+                border-bottom: 1px solid #ddd;
+            }
+
+            .download-btn {
+                background: #2563eb;
+                color: white;
+                padding: 9px 18px;
+                border: none;
+                border-radius: 5px;
+                cursor: pointer;
+                font-size: 14px;
+            }
+
+            iframe {
+                width: 100%;
+                height: calc(100vh - 52px);
+                border: none;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="toolbar">
+            <button class="download-btn" id="downloadPdf">
+                Download PDF
+            </button>
+        </div>
+
+        <iframe src="${pdfUrl}"></iframe>
+
+        <script>
+            document.getElementById("downloadPdf").onclick = function () {
+                const link = document.createElement("a");
+                link.href = "${pdfUrl}";
+                link.download = "${pdfFileName}";
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+            };
+        </script>
+    </body>
+    </html>
+`);
+
+printWindow.document.close();
+
+printWindow.addEventListener("beforeunload", () => {
+    URL.revokeObjectURL(pdfUrl);
+}, { once: true });
+
+                } finally {
+                    pdfContainer.remove();
+                    styleElement.remove();
+                }
+
+                return;
+            }
+
+            // Existing PI behavior.
             printWindow.document.open();
             printWindow.document.write(html);
             printWindow.document.close();
@@ -2062,6 +2387,7 @@ const loadOrders = useCallback(async () => {
                 printWindow.focus();
                 printWindow.print();
             };
+
         } catch (err) {
             printWindow.close();
 
@@ -2070,6 +2396,7 @@ const loadOrders = useCallback(async () => {
             );
         }
     }
+
 
     async function emailDocument(
         order: Order,
@@ -2134,123 +2461,122 @@ const loadOrders = useCallback(async () => {
 
 
 
-const toolbar = mode === null ? (
-    <div className="order-toolbar-layout">
+    const toolbar = mode === null ? (
+        <div className="order-toolbar-layout">
 
-        <div className="order-toolbar-top-row">
-            <label className="management-page__toolbar-group">
-                <span>Show</span>
+            <div className="order-toolbar-top-row">
+                <label className="management-page__toolbar-group">
+                    <span>Show</span>
 
+                    <select
+                        aria-label="Entries per page"
+                        value={limit}
+                        onChange={(event) => {
+                            setLimit(Number(event.target.value));
+                            setPage(1);
+                        }}
+                    >
+                        {PAGE_SIZES.map((value) => (
+                            <option key={value} value={value}>
+                                {value}
+                            </option>
+                        ))}
+                    </select>
+
+                    <span>entries</span>
+                </label>
+
+                <button
+                    type="button"
+                    className="mobile-filter-toggle"
+                    onClick={() =>
+                        setShowMobileFilters((prev) => !prev)
+                    }
+                    aria-label="Toggle filters"
+                    aria-expanded={showMobileFilters}
+                >
+                    <i className="bi bi-sliders"></i>
+                </button>
+            </div>
+
+            <div
+                className={`management-toolbar-controls ${showMobileFilters ? "show-mobile-filters" : ""
+                    }`}
+            >
                 <select
-                    aria-label="Entries per page"
-                    value={limit}
+                    aria-label="Filter order status"
+                    value={statusFilter}
                     onChange={(event) => {
-                        setLimit(Number(event.target.value));
+                        setStatusFilter(event.target.value);
                         setPage(1);
                     }}
                 >
-                    {PAGE_SIZES.map((value) => (
-                        <option key={value} value={value}>
-                            {value}
+                    <option value="All">All Statuses</option>
+                    {ORDER_STATUSES.map((status) => (
+                        <option key={status} value={status}>
+                            {status}
                         </option>
                     ))}
                 </select>
 
-                <span>entries</span>
-            </label>
-
-            <button
-                type="button"
-                className="mobile-filter-toggle"
-                onClick={() =>
-                    setShowMobileFilters((prev) => !prev)
-                }
-                aria-label="Toggle filters"
-                aria-expanded={showMobileFilters}
-            >
-                <i className="bi bi-sliders"></i>
-            </button>
-        </div>
-
-        <div
-    className={`management-toolbar-controls ${
-        showMobileFilters ? "show-mobile-filters" : ""
-    }`}
->
-            <select
-                aria-label="Filter order status"
-                value={statusFilter}
-                onChange={(event) => {
-                    setStatusFilter(event.target.value);
-                    setPage(1);
-                }}
-            >
-                <option value="All">All Statuses</option>
-                {ORDER_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                        {status}
-                    </option>
-                ))}
-            </select>
-
-            <select
-                aria-label="Filter dispatch status"
-                value={dispatchFilter}
-                onChange={(event) => {
-                    setDispatchFilter(event.target.value);
-                    setPage(1);
-                }}
-            >
-                <option value="All">All Dispatch Statuses</option>
-                {DISPATCH_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                        {status}
-                    </option>
-                ))}
-            </select>
-
-            <label className="management-page__toolbar-group order-date-control">
-                <input
-                    type="date"
-                    value={dateFilterDate}
+                <select
+                    aria-label="Filter dispatch status"
+                    value={dispatchFilter}
                     onChange={(event) => {
-                        setDateFilterDate(event.target.value);
+                        setDispatchFilter(event.target.value);
                         setPage(1);
                     }}
-                />
-            </label>
+                >
+                    <option value="All">All Dispatch Statuses</option>
+                    {DISPATCH_STATUSES.map((status) => (
+                        <option key={status} value={status}>
+                            {status}
+                        </option>
+                    ))}
+                </select>
 
-            {dateFilterDate && (
-                <>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setDateFilterDate("");
+                <label className="management-page__toolbar-group order-date-control">
+                    <input
+                        type="date"
+                        value={dateFilterDate}
+                        onChange={(event) => {
+                            setDateFilterDate(event.target.value);
                             setPage(1);
                         }}
-                    >
-                        Clear Date
-                    </button>
+                    />
+                </label>
 
-                    <span>Orders: {total}</span>
-                </>
-            )}
+                {dateFilterDate && (
+                    <>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setDateFilterDate("");
+                                setPage(1);
+                            }}
+                        >
+                            Clear Date
+                        </button>
 
-            <label className="order-search-control">
-              
-                <input
-                    type="search"
-                    value={search}
-                    placeholder="Search orders..."
-                    onChange={(event) => {
-                        setSearch(event.target.value);
-                        setPage(1);
-                    }}
-                />
-            </label>
+                        <span>Orders: {total}</span>
+                    </>
+                )}
+
+                <label className="order-search-control">
+
+                    <input
+                        type="search"
+                        value={search}
+                        placeholder="Search orders..."
+                        onChange={(event) => {
+                            setSearch(event.target.value);
+                            setPage(1);
+                        }}
+                    />
+                </label>
+            </div>
         </div>
-    </div>
-) : null;
+    ) : null;
 
 
 
@@ -2466,8 +2792,8 @@ const toolbar = mode === null ? (
                                                         Actions
                                                         <i
                                                             className={`bi ${openActionId === order.id
-                                                                    ? "bi-chevron-up"
-                                                                    : "bi-chevron-down"
+                                                                ? "bi-chevron-up"
+                                                                : "bi-chevron-down"
                                                                 }`}
                                                         />
                                                     </button>
@@ -2827,17 +3153,17 @@ const toolbar = mode === null ? (
                                             reference: option.name,
                                         }));
                                     }}
-   onSearchChange={(value) => {
-    if (!value.trim()) {
-        return;
-    }
+                                    onSearchChange={(value) => {
+                                        if (!value.trim()) {
+                                            return;
+                                        }
 
-    setForm((previous) => ({
-        ...previous,
-        sales_person_id: null,
-        reference: value,
-    }));
-}}
+                                        setForm((previous) => ({
+                                            ...previous,
+                                            sales_person_id: null,
+                                            reference: value,
+                                        }));
+                                    }}
                                 />
                             </label>
 
@@ -3085,30 +3411,30 @@ const toolbar = mode === null ? (
                                                 />
                                             </td>
 
-<td>
-    <input
-        required
-        aria-label={`Quantity for order item ${index}`}
-        type="number"
-        min="1"
-        step="1"
-        placeholder="Enter Quantity"
-        value={item.quantity === 0 ? "" : item.quantity}
-onChange={(event) => {
-    const value = event.target.value;
+                                            <td>
+                                                <input
+                                                    required
+                                                    aria-label={`Quantity for order item ${index}`}
+                                                    type="number"
+                                                    min="1"
+                                                    step="1"
+                                                    placeholder="Enter Quantity"
+                                                    value={item.quantity === 0 ? "" : item.quantity}
+                                                    onChange={(event) => {
+                                                        const value = event.target.value;
 
-    if (value === "") {
-        updateLine(index, "quantity", "");
-        return;
-    }
+                                                        if (value === "") {
+                                                            updateLine(index, "quantity", "");
+                                                            return;
+                                                        }
 
-    if (/^\d+$/.test(value)) {
-        updateLine(index, "quantity", value);
-    }
-}}
-        onWheel={(event) => event.currentTarget.blur()}
-    />
-</td>
+                                                        if (/^\d+$/.test(value)) {
+                                                            updateLine(index, "quantity", value);
+                                                        }
+                                                    }}
+                                                    onWheel={(event) => event.currentTarget.blur()}
+                                                />
+                                            </td>
 
                                             <td>
                                                 <input

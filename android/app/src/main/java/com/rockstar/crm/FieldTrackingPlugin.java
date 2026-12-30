@@ -21,6 +21,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import android.app.AlarmManager;
+import android.content.Context;
 
 @CapacitorPlugin(
     name = "FieldTracking",
@@ -239,98 +240,162 @@ private void preciseLocationPermissionCallback(PluginCall call) {
 }
 
 
-    @PluginMethod
-    public void start(PluginCall call) {
-        Object rawSessionId = call.getData().opt("sessionId");
-        Integer sessionId = null;
+@PluginMethod
+public void start(PluginCall call) {
 
-        if (rawSessionId instanceof Number) {
-            sessionId = ((Number) rawSessionId).intValue();
-        } else if (rawSessionId instanceof String) {
-            try {
-                sessionId = Integer.parseInt((String) rawSessionId);
-            } catch (NumberFormatException ignored) {
-                sessionId = null;
-            }
-        }
+    Object rawSessionId = call.getData().opt("sessionId");
+    Integer sessionId = null;
 
-        String apiBaseUrl = call.getString("apiBaseUrl");
-        String accessToken = call.getString("accessToken");
-        String refreshToken = call.getString("refreshToken", "");
-
-        if (sessionId == null || sessionId <= 0 ||
-                apiBaseUrl == null || apiBaseUrl.trim().isEmpty() ||
-                accessToken == null || accessToken.trim().isEmpty()) {
-            call.reject("sessionId, apiBaseUrl, and accessToken are required.");
-            return;
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                        != PackageManager.PERMISSION_GRANTED) {
-            call.reject("Precise Location permission is required.");
-            return;
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                getContext().checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                        != PackageManager.PERMISSION_GRANTED) {
-            call.reject("Background Location permission is required.");
-            return;
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
-            call.reject("Notification permission is required.");
-            return;
-        }
-
-        Intent intent = new Intent(getContext(), FieldTrackingService.class);
-        intent.putExtra("session_id", sessionId);
-        intent.putExtra("api_base_url", apiBaseUrl);
-        intent.putExtra("access_token", accessToken);
-        intent.putExtra("refresh_token", refreshToken);
-
+    if (rawSessionId instanceof Number) {
+        sessionId = ((Number) rawSessionId).intValue();
+    } else if (rawSessionId instanceof String) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                getContext().startForegroundService(intent);
-            } else {
-                getContext().startService(intent);
-            }
-        } catch (SecurityException error) {
-            call.reject(
-                    "Android denied starting the location foreground service. Check location permission and Android system settings.",
-                    error
-            );
-            return;
+            sessionId = Integer.parseInt((String) rawSessionId);
+        } catch (NumberFormatException ignored) {
+            sessionId = null;
+        }
+    }
+
+    String apiBaseUrl = call.getString("apiBaseUrl");
+    String accessToken = call.getString("accessToken");
+    String refreshToken = call.getString("refreshToken", "");
+
+    if (sessionId == null || sessionId <= 0
+            || apiBaseUrl == null || apiBaseUrl.trim().isEmpty()
+            || accessToken == null || accessToken.trim().isEmpty()) {
+        call.reject("sessionId, apiBaseUrl, and accessToken are required.");
+        return;
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+            && getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) {
+        call.reject("Precise Location permission is required.");
+        return;
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            && getContext().checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) {
+        call.reject("Background Location permission is required.");
+        return;
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            && getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) {
+        call.reject("Notification permission is required.");
+        return;
+    }
+
+    Context context = getContext();
+
+    SharedPreferences prefs = context.getSharedPreferences(
+        "field_tracking",
+        Context.MODE_PRIVATE
+    );
+
+    // Save active tracking state and credentials before starting service.
+    boolean saved = prefs.edit()
+        .putBoolean("tracking_enabled", true)
+        .putInt("session_id", sessionId)
+        .putString("api_base_url", apiBaseUrl)
+        .putString("access_token", accessToken)
+        .putString("refresh_token", refreshToken)
+        .commit();
+
+    if (!saved) {
+        call.reject("Unable to save tracking session.");
+        return;
+    }
+
+    Intent intent = new Intent(
+        context,
+        FieldTrackingService.class
+    );
+
+    intent.putExtra("session_id", sessionId);
+    intent.putExtra("api_base_url", apiBaseUrl);
+    intent.putExtra("access_token", accessToken);
+    intent.putExtra("refresh_token", refreshToken);
+
+    try {
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(intent);
+        } else {
+            context.startService(intent);
         }
 
         JSObject result = new JSObject();
         result.put("started", true);
         call.resolve(result);
+
+    } catch (Exception error) {
+
+        prefs.edit()
+            .putBoolean("tracking_enabled", false)
+            .commit();
+
+        call.reject(
+            "Unable to start tracking service. Check Android permissions and battery settings.",
+            error
+        );
     }
+}
 
 
 @PluginMethod
 public void stop(PluginCall call) {
-    getContext().stopService(
-        new Intent(getContext(), FieldTrackingService.class)
-    );
 
-    getContext()
-        .getSharedPreferences("field_tracking", android.content.Context.MODE_PRIVATE)
-        .edit()
-        .remove("session_id")
-        .remove("api_base_url")
-        .remove("access_token")
-        .remove("refresh_token")
-        .apply();
+    Context context = getContext();
 
-    JSObject result = new JSObject();
-    result.put("stopped", true);
-    call.resolve(result);
+    try {
+
+        SharedPreferences prefs = context.getSharedPreferences(
+            "field_tracking",
+            Context.MODE_PRIVATE
+        );
+
+        // Disable recovery first.
+        boolean saved = prefs.edit()
+            .putBoolean("tracking_enabled", false)
+            .commit();
+
+        if (!saved) {
+            call.reject("Unable to save tracking stop state.");
+            return;
+        }
+
+        FieldTrackingService.cancelTrackingRecovery(context);
+
+        context.stopService(
+            new Intent(context, FieldTrackingService.class)
+        );
+
+        prefs.edit()
+            .remove("session_id")
+            .remove("api_base_url")
+            .remove("access_token")
+            .remove("refresh_token")
+            .commit();
+
+        JSObject result = new JSObject();
+        result.put("stopped", true);
+        call.resolve(result);
+
+    } catch (Exception error) {
+
+        android.util.Log.e(
+            "FieldTracking",
+            "Unable to stop tracking service safely.",
+            error
+        );
+
+        call.reject("Unable to stop tracking service.");
+    }
 }
+
 
     @PluginMethod
     public void flushBeforeStop(PluginCall call) {
@@ -455,10 +520,10 @@ public void getDiagnostics(PluginCall call) {
         result.put("logs", gpsLogs);
         result.put("lifecycleLogs", lifecycleLogs);
 
-        result.put(
-            "savedSessionId",
-            prefs.getInt("session_id", 0)
-        );
+result.put(
+    "trackingEnabled",
+    prefs.getBoolean("tracking_enabled", false)
+);
 
         result.put(
             "serviceRunning",

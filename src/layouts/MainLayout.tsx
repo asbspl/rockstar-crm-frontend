@@ -7,6 +7,8 @@ import {
 } from "../config/permissions";
 import ProfileMenu from "../features/auth/components/ProfileMenu.tsx";
 import "./main-layout.css";
+import { getTaskNotifications } from "../features/tasks/api/tasks.api";
+import { getTaskNotificationSocket } from "../features/tasks/services/task-notification-socket";
 
 type MenuItem = {
   label: string;
@@ -63,11 +65,11 @@ const navigation: NavigationItem[] = [
         path: "/tasks/team",
         requiredPermissions: ["tasks.team.read"],
       },
-      {
-        label: "My Lists",
-        path: "/tasks/lists",
-        requiredPermissions: ["tasks.lists.read"],
-      },
+      // {
+      //   label: "My Lists",
+      //   path: "/tasks/lists",
+      //   requiredPermissions: ["tasks.lists.read"],
+      // },
       {
         label: "Calendar",
         path: "/tasks/calendar",
@@ -233,6 +235,7 @@ function MainLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [hasUnreadNotifications, setHasUnreadNotifications] = useState(false);
 
   const { user, roles, hasPermission } = useAuthContext();
 
@@ -271,6 +274,83 @@ function MainLayout() {
       setExpanded(activeMenuLabel);
     }
   }, [location.pathname, sidebarCollapsed, activeMenuLabel]);
+
+  // ==========================================
+// CHECK UNREAD TASK NOTIFICATIONS
+// ==========================================
+
+
+useEffect(() => {
+    let isMounted = true;
+
+    const socket = getTaskNotificationSocket();
+
+    const checkUnreadNotifications = async () => {
+        try {
+            const response = await getTaskNotifications();
+
+            if (!isMounted) return;
+
+            const notificationList = Array.isArray(response)
+                ? response
+                : [];
+
+            setHasUnreadNotifications(
+                notificationList.some(
+                    (notification) => !notification.is_read
+                )
+            );
+        } catch (error) {
+            console.error(
+                "Unable to check task notifications:",
+                error
+            );
+        }
+    };
+
+    const handleNewNotification = () => {
+        if (!isMounted) return;
+
+        setHasUnreadNotifications(true);
+    };
+
+    const handleSocketConnect = () => {
+        // Initial connection / reconnect zalyavar missed notifications check.
+        void checkUnreadNotifications();
+    };
+
+    const handleReadStateChanged = () => {
+        // User ne notification read keli tar unread indicator refresh.
+        void checkUnreadNotifications();
+    };
+
+    socket.on("task:notification", handleNewNotification);
+    socket.on("connect", handleSocketConnect);
+
+    window.addEventListener(
+        "task-notifications:read-state-changed",
+        handleReadStateChanged
+    );
+
+    if (!socket.connected) {
+        socket.connect();
+    } else {
+        void checkUnreadNotifications();
+    }
+
+    return () => {
+        isMounted = false;
+
+        socket.off("task:notification", handleNewNotification);
+        socket.off("connect", handleSocketConnect);
+
+        window.removeEventListener(
+            "task-notifications:read-state-changed",
+            handleReadStateChanged
+        );
+    };
+}, []);
+
 
   const closeSidebar = () => {
     setMenuOpen(false);
@@ -450,24 +530,33 @@ const visibleItems = item.items.filter((subItem) => {
                 {isOpen && (
                   <div className="crm-submenu">
                     {visibleItems.map((subItem) => (
-                      <NavLink
-                        key={subItem.path}
-                        to={subItem.path}
-                        end
-                        title={
-                          sidebarCollapsed ? subItem.label : undefined
-                        }
-                        aria-label={subItem.label}
-                        onClick={handleNavigation}
-                        className={({ isActive }) =>
-                          `crm-submenu-link ${!sidebarCollapsed && isActive ? "active" : ""
-                          }`
-                        }
-                      >
-                        <i className={`bi ${subItem.icon}`} />
-                        <span>{subItem.label}</span>
-                      </NavLink>
-                    ))}
+  <NavLink
+    key={subItem.path}
+    to={subItem.path}
+    end
+    title={sidebarCollapsed ? subItem.label : undefined}
+    aria-label={subItem.label}
+    onClick={handleNavigation}
+    className={({ isActive }) =>
+      `crm-submenu-link ${
+        !sidebarCollapsed && isActive ? "active" : ""
+      }`
+    }
+  >
+    <i className={`bi ${subItem.icon}`} />
+
+    <span>{subItem.label}</span>
+
+    {subItem.path === "/tasks/notifications" &&
+      hasUnreadNotifications && (
+        <span
+          className="crm-notification-dot"
+          aria-label="Unread notifications"
+          title="Unread notifications"
+        />
+      )}
+  </NavLink>
+))}
                   </div>
                 )}
               </section>

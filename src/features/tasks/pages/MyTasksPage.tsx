@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getMyTasks, deleteTask } from "../api/tasks.api";
 import { usePermissions } from "../../../hooks/usePermissions";
+import ConfirmDialog from "../../../components/common/ConfirmDialog/ConfirmDialog";
 
 import type {
     Task,
@@ -16,16 +17,26 @@ import "../styles/tasks-common.css";
 export default function MyTasksPage() {
 
     const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null);
+    const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
 
     const navigate = useNavigate();
     const { hasPermission } = usePermissions(undefined, true);
     const [tasks, setTasks] = useState<Task[]>([]);
+    const [currentPage, setCurrentPage] = useState(1);
+const ITEMS_PER_PAGE = 10;
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState<TaskStatus | "">("");
     const [priority, setPriority] = useState<TaskPriority | "">("");
+    const normalizeStatus = (value: unknown): string => {
+    return String(value ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[_-]+/g, " ")
+        .replace(/\s+/g, " ");
+};
 
     const loadTasks = useCallback(async () => {
         try {
@@ -59,29 +70,74 @@ export default function MyTasksPage() {
         return () => window.clearTimeout(timeout);
     }, [loadTasks]);
 
-    const taskCounts = useMemo(() => {
-        return {
-            total: tasks.length,
-            pending: tasks.filter(
-                (task) => task.status === "To Do"
-            ).length,
-            inProgress: tasks.filter(
-                (task) => task.status === "In Progress"
-            ).length,
-            completed: tasks.filter(
-                (task) => task.status === "Completed"
-            ).length,
-        };
-    }, [tasks]);
+    // Reset pagination when filters change
+useEffect(() => {
+    setCurrentPage(1);
+}, [search, status, priority]);
 
-    const isOverdue = (task: Task) => {
-        if (!task.due_date || task.status === "Completed" ||
-            task.status === "Cancelled") {
-            return false;
-        }
 
-        return new Date(task.due_date).getTime() < Date.now();
+const taskCounts = useMemo(() => {
+    return {
+        total: tasks.length,
+        pending: tasks.filter(
+            (task) => normalizeStatus(task.status) === "to do"
+        ).length,
+        inProgress: tasks.filter(
+            (task) => normalizeStatus(task.status) === "in progress"
+        ).length,
+        completed: tasks.filter(
+            (task) => normalizeStatus(task.status) === "completed"
+        ).length,
     };
+}, [tasks]);
+
+const totalPages = Math.ceil(tasks.length / ITEMS_PER_PAGE);
+
+const paginatedTasks = tasks.slice(
+    (currentPage - 1) * ITEMS_PER_PAGE,
+    currentPage * ITEMS_PER_PAGE
+);
+
+// Adjust current page when tasks are deleted or filtered
+useEffect(() => {
+    if (currentPage > totalPages && currentPage > 1) {
+        setCurrentPage(totalPages);
+    }
+}, [currentPage, totalPages]);
+
+const startItem =
+    tasks.length === 0
+        ? 0
+        : (currentPage - 1) * ITEMS_PER_PAGE + 1;
+
+const endItem = Math.min(
+    currentPage * ITEMS_PER_PAGE,
+    tasks.length
+);
+
+const goToPage = (page: number) => {
+    setCurrentPage(Math.max(1, Math.min(page, totalPages)));
+};
+
+const isOverdue = (task: Task) => {
+    const taskStatus = normalizeStatus(task.status);
+
+    if (
+        !task.due_date ||
+        taskStatus === "completed" ||
+        taskStatus === "cancelled"
+    ) {
+        return false;
+    }
+
+    const dueDate = new Date(task.due_date);
+
+    if (Number.isNaN(dueDate.getTime())) {
+        return false;
+    }
+
+    return dueDate.getTime() < Date.now();
+};
 
     const formatDate = (date?: string | null) => {
         if (!date) return "No due date";
@@ -98,23 +154,27 @@ export default function MyTasksPage() {
             year: "numeric",
         });
     };
+const getStatusClass = (taskStatus: TaskStatus) => {
+    switch (normalizeStatus(taskStatus)) {
+        case "to do":
+            return "status-todo";
 
-    const getStatusClass = (taskStatus: TaskStatus) => {
-        switch (taskStatus) {
-            case "To Do":
-                return "status-todo";
-            case "In Progress":
-                return "status-progress";
-            case "Completed":
-                return "status-completed";
-            case "Cancelled":
-                return "status-cancelled";
-            case "On Hold":
-                return "status-hold";
-            default:
-                return "";
-        }
-    };
+        case "in progress":
+            return "status-progress";
+
+        case "completed":
+            return "status-completed";
+
+        case "cancelled":
+            return "status-cancelled";
+
+        case "on hold":
+            return "status-hold";
+
+        default:
+            return "";
+    }
+};
 
     const getPriorityClass = (taskPriority: TaskPriority) => {
         switch (taskPriority) {
@@ -130,29 +190,32 @@ export default function MyTasksPage() {
                 return "";
         }
     };
+const handleDeleteTask = async (taskId: number) => {
+    if (deletingTaskId !== null) return;
 
-    const handleDeleteTask = async (taskId: number) => {
-        const confirmed = window.confirm(
-            "Are you sure you want to delete this task?"
+    try {
+        setDeletingTaskId(taskId);
+        setError("");
+
+        await deleteTask(taskId);
+
+        setTasks((previousTasks) =>
+            previousTasks.filter(
+                (task) => Number(task.id) !== Number(taskId)
+            )
         );
 
-        if (!confirmed) return;
-
-        try {
-            setDeletingTaskId(taskId);
-            await deleteTask(taskId);
-            await loadTasks();
-        } catch (err: any) {
-            alert(
-                err?.response?.data?.message ||
-                err?.message ||
-                "Unable to delete task."
-            );
-        } finally {
-            setDeletingTaskId(null);
-        }
-    };
-
+        setTaskToDelete(null);
+    } catch (err: any) {
+        setError(
+            err?.response?.data?.message ||
+            err?.message ||
+            "Unable to delete task."
+        );
+    } finally {
+        setDeletingTaskId(null);
+    }
+};
     const openCreateTask = () => {
         navigate("/tasks/create");
     };
@@ -326,14 +389,14 @@ export default function MyTasksPage() {
                             </thead>
 
                             <tbody>
-                                {tasks.map((task) => (
+                                {paginatedTasks.map((task) => (
                                     <tr key={task.id}>
                                         <td>
                                             <div className="my-task-title">
                                                 <strong>{task.title}</strong>
                                                 {task.description && (
                                                     <small>
-                                                        {task.description}
+                                                        <strong>Notes:</strong> {task.description}
                                                     </small>
                                                 )}
                                             </div>
@@ -374,37 +437,49 @@ export default function MyTasksPage() {
                                         <td>
                                             {task.assignees?.length
                                                 ? task.assignees
-                                                    .map(
-                                                        (assignee) =>
-                                                            assignee.employee_name ||
-                                                            `Employee ${assignee.employee_id}`
-                                                    )
-                                                    .join(", ")
+                                                    .map((assignee) => assignee.employee_name)
+                                                    .filter(Boolean)
+                                                    .join(", ") || "Unassigned"
                                                 : "Unassigned"}
                                         </td>
                                         <td>
                                             <div className="my-task-actions">
 
-                                                {hasPermission("tasks.update") && (
-                                                    <button
-                                                        type="button"
-                                                        className="my-task-edit-btn"
-                                                        onClick={() => navigate(`/tasks/${task.id}/edit`)}
-                                                    >
-                                                        <i className="bi bi-pencil-square" />
-                                                        Edit
-                                                    </button>
-                                                )}
+                                                {/* VIEW BUTTON */}
+                                   {hasPermission("tasks.read") && (
+    <button
+        type="button"
+        className="my-task-edit-btn"
+        onClick={() => navigate(`/tasks/${task.id}`)}
+    >
+        <i className="bi bi-eye" />
+        View
+    </button>
+)}
 
+                                                {/* EDIT BUTTON */}
+                                                {(hasPermission("tasks.update") ||
+                                                    hasPermission("tasks.update_assigned")) && (
+                                                        <button
+                                                            type="button"
+                                                            className="my-task-edit-btn"
+                                                            onClick={() => navigate(`/tasks/${task.id}/edit`)}
+                                                        >
+                                                            <i className="bi bi-pencil-square" />
+                                                            Edit
+                                                        </button>
+                                                    )}
+
+                                                {/* DELETE BUTTON */}
                                                 {hasPermission("tasks.delete") && (
                                                     <button
                                                         type="button"
                                                         className="my-task-delete-btn"
                                                         disabled={deletingTaskId === task.id}
-                                                        onClick={() => handleDeleteTask(task.id)}
+                                                        onClick={() => setTaskToDelete(task)}
                                                     >
                                                         <i className="bi bi-trash" />
-                                                        {deletingTaskId === task.id ? "Deleting..." : "Delete"}
+                                                        Delete
                                                     </button>
                                                 )}
 
@@ -417,6 +492,66 @@ export default function MyTasksPage() {
                     </div>
                 )}
             </div>
+            {!loading && tasks.length > 0 && (
+    <div className="team-tasks-pagination">
+        <div className="team-tasks-pagination-info">
+            Showing {startItem}–{endItem} of {tasks.length} tasks
+        </div>
+
+        <div className="team-tasks-pagination-controls">
+            <button
+                type="button"
+                className="team-tasks-page-btn"
+                disabled={currentPage === 1}
+                onClick={() => goToPage(currentPage - 1)}
+            >
+                Previous
+            </button>
+
+            {Array.from({ length: totalPages }, (_, index) => index + 1).map(
+                (page) => (
+                    <button
+                        key={page}
+                        type="button"
+                        className={`team-tasks-page-btn ${
+                            currentPage === page ? "active" : ""
+                        }`}
+                        onClick={() => goToPage(page)}
+                    >
+                        {page}
+                    </button>
+                )
+            )}
+
+            <button
+                type="button"
+                className="team-tasks-page-btn"
+                disabled={currentPage === totalPages}
+                onClick={() => goToPage(currentPage + 1)}
+            >
+                Next
+            </button>
+        </div>
+    </div>
+)}
+            <ConfirmDialog
+                open={taskToDelete !== null}
+                title="Delete Task?"
+                message="Are you sure you want to delete this task?"
+                itemName={taskToDelete?.title || ""}
+                confirmText="Confirm"
+                loading={deletingTaskId !== null}
+                onConfirm={() => {
+                    if (taskToDelete) {
+                        void handleDeleteTask(taskToDelete.id);
+                    }
+                }}
+                onCancel={() => {
+                    if (deletingTaskId === null) {
+                        setTaskToDelete(null);
+                    }
+                }}
+            />
         </div>
     );
 }
