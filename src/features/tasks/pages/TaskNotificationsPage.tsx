@@ -1,6 +1,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { getTaskNotificationSocket } from "../services/task-notification-socket";
 
 import {
     getTaskNotifications,
@@ -24,6 +25,8 @@ export default function TaskNotificationsPage() {
     const [error, setError] = useState("");
     const [updatingId, setUpdatingId] = useState<number | null>(null);
     const [markingAll, setMarkingAll] = useState(false);
+const [currentPage, setCurrentPage] = useState(1);
+const ITEMS_PER_PAGE = 10;
 
     const loadNotifications = useCallback(async () => {
         try {
@@ -50,6 +53,36 @@ export default function TaskNotificationsPage() {
         void loadNotifications();
     }, [loadNotifications]);
 
+    useEffect(() => {
+    const socket = getTaskNotificationSocket();
+
+    const handleNewNotification = (
+        notification: TaskNotification
+    ) => {
+        setNotifications((previous) => {
+            const alreadyExists = previous.some(
+                (item) => item.id === notification.id
+            );
+
+            if (alreadyExists) {
+                return previous;
+            }
+
+            return [notification, ...previous];
+        });
+    };
+
+    socket.on("task:notification", handleNewNotification);
+
+    if (!socket.connected) {
+        socket.connect();
+    }
+
+    return () => {
+        socket.off("task:notification", handleNewNotification);
+    };
+}, []);
+
     const unreadCount = useMemo(
         () => notifications.filter((item) => !item.is_read).length,
         [notifications]
@@ -69,6 +102,43 @@ export default function TaskNotificationsPage() {
         return notifications;
     }, [notifications, filter]);
 
+    const totalPages = Math.ceil(
+    filteredNotifications.length / ITEMS_PER_PAGE
+);
+
+const paginatedNotifications = filteredNotifications.slice(
+    (currentPage - 1) * ITEMS_PER_PAGE,
+    currentPage * ITEMS_PER_PAGE
+);
+
+const startItem =
+    filteredNotifications.length === 0
+        ? 0
+        : (currentPage - 1) * ITEMS_PER_PAGE + 1;
+
+const endItem = Math.min(
+    currentPage * ITEMS_PER_PAGE,
+    filteredNotifications.length
+);
+
+const goToPage = (page: number) => {
+    setCurrentPage(
+        Math.max(1, Math.min(page, totalPages))
+    );
+};
+
+// Filter change zalyavar Page 1
+useEffect(() => {
+    setCurrentPage(1);
+}, [filter]);
+
+// Notifications kami zalyas current page adjust hoil
+useEffect(() => {
+    if (currentPage > totalPages && currentPage > 1) {
+        setCurrentPage(Math.max(1, totalPages));
+    }
+}, [currentPage, totalPages]);
+
     // ==========================================
     // MARK SINGLE NOTIFICATION AS READ
     // ==========================================
@@ -86,7 +156,11 @@ export default function TaskNotificationsPage() {
                         ? { ...item, is_read: true }
                         : item
                 )
+                
             );
+            window.dispatchEvent(
+    new Event("task-notifications:read-state-changed")
+);
         } catch (err: any) {
             setError(
                 err?.response?.data?.message ||
@@ -118,41 +192,53 @@ export default function TaskNotificationsPage() {
     // MARK ALL NOTIFICATIONS AS READ
     // ==========================================
 
-    const handleMarkAllRead = async () => {
-        const unreadNotifications = notifications.filter(
-            (item) => !item.is_read
+
+const handleMarkAllRead = async () => {
+    const unreadNotifications = notifications.filter(
+        (item) => !item.is_read
+    );
+
+    if (unreadNotifications.length === 0) {
+        return;
+    }
+
+    try {
+        setMarkingAll(true);
+        setError("");
+
+        for (const notification of unreadNotifications) {
+            await markTaskNotificationRead(notification.id);
+        }
+
+        setNotifications((previous) =>
+            previous.map((item) => ({
+                ...item,
+                is_read: true,
+            }))
         );
 
-        if (unreadNotifications.length === 0) {
-            return;
-        }
+        // MainLayout madhil unread notification indicator update kara.
+        window.dispatchEvent(
+            new Event("task-notifications:read-state-changed")
+        );
+    } catch (err: any) {
+        setError(
+            err?.response?.data?.message ||
+            err?.message ||
+            "Some notifications could not be marked as read."
+        );
 
-        try {
-            setMarkingAll(true);
-            setError("");
+        await loadNotifications();
 
-            for (const notification of unreadNotifications) {
-                await markTaskNotificationRead(notification.id);
-            }
+        // Partial success asel tari unread indicator refresh kara.
+        window.dispatchEvent(
+            new Event("task-notifications:read-state-changed")
+        );
+    } finally {
+        setMarkingAll(false);
+    }
+};
 
-            setNotifications((previous) =>
-                previous.map((item) => ({
-                    ...item,
-                    is_read: true,
-                }))
-            );
-        } catch (err: any) {
-            setError(
-                err?.response?.data?.message ||
-                err?.message ||
-                "Some notifications could not be marked as read."
-            );
-
-            await loadNotifications();
-        } finally {
-            setMarkingAll(false);
-        }
-    };
 
     // ==========================================
     // FORMAT DATE
@@ -441,7 +527,7 @@ export default function TaskNotificationsPage() {
 
                     <div className="task-notifications-list">
 
-                        {filteredNotifications.map((notification) => (
+                        {paginatedNotifications.map((notification) => (
 
                             <div
                                 key={notification.id}
@@ -543,9 +629,56 @@ export default function TaskNotificationsPage() {
                     </div>
 
                 )}
+                 {!loading && filteredNotifications.length > 0 && (
+                    <div className="team-tasks-pagination">
+
+                        <div className="team-tasks-pagination-info">
+                            Showing {startItem}–{endItem} of{" "}
+                            {filteredNotifications.length} notifications
+                        </div>
+
+                        <div className="team-tasks-pagination-controls">
+
+                            <button
+                                type="button"
+                                className="team-tasks-page-btn"
+                                disabled={currentPage === 1}
+                                onClick={() => goToPage(currentPage - 1)}
+                            >
+                                Previous
+                            </button>
+
+                            {Array.from(
+                                { length: totalPages },
+                                (_, index) => index + 1
+                            ).map((page) => (
+                                <button
+                                    key={page}
+                                    type="button"
+                                    className={`team-tasks-page-btn ${
+                                        currentPage === page ? "active" : ""
+                                    }`}
+                                    onClick={() => goToPage(page)}
+                                >
+                                    {page}
+                                </button>
+                            ))}
+
+                            <button
+                                type="button"
+                                className="team-tasks-page-btn"
+                                disabled={currentPage === totalPages}
+                                onClick={() => goToPage(currentPage + 1)}
+                            >
+                                Next
+                            </button>
+
+                        </div>
+                    </div>
+                )}
 
             </div>
-
         </div>
+        
     );
 }

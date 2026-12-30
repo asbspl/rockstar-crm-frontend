@@ -152,13 +152,14 @@ const makeDetailRows = (details: [string, unknown][]) => details.map(([label, co
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
     }
-    .document {
-        width: 100%;
-        max-width: 194mm;
-        margin: 0 auto;
-        border: 1px solid #222;
-        background: #fff;
-    }
+.document {
+    width: 194mm;
+    max-width: 194mm;
+    margin: 0 auto;
+    border: 1px solid #222;
+    background: #fff;
+    box-sizing: border-box;
+}
     .header {
         min-height: 49mm;
         display: grid;
@@ -321,12 +322,43 @@ const makeDetailRows = (details: [string, unknown][]) => details.map(([label, co
         .signature-area { min-height: 45mm; }
         .signature-cell { min-height: 45mm; padding: 2mm 1mm; font-size: 9px; }
     }
-    @media print {
-        .no-print { display: none !important; }
-        .document { max-width: none; }
-        thead { display: table-header-group; }
-        tr, .info-grid, .dispatch-section, .signature-area { break-inside: avoid; page-break-inside: avoid; }
+@media print {
+    .no-print {
+        display: none !important;
     }
+
+    .document {
+        width: 194mm;
+        max-width: 194mm;
+        margin: 0 auto;
+    }
+
+    .items {
+        width: 100%;
+        border-collapse: collapse;
+    }
+
+    .items thead {
+        display: table-header-group;
+    }
+
+    .items tfoot {
+        display: table-row-group;
+    }
+
+    .items tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+
+    .header,
+    .info-grid,
+    .dispatch-section,
+    .signature-area {
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+}
 </style>
 </head>
 <body>

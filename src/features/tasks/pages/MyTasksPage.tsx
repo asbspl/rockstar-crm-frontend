@@ -22,6 +22,8 @@ export default function MyTasksPage() {
     const navigate = useNavigate();
     const { hasPermission } = usePermissions(undefined, true);
     const [tasks, setTasks] = useState<Task[]>([]);
+    const [currentPage, setCurrentPage] = useState(1);
+const ITEMS_PER_PAGE = 10;
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
@@ -68,6 +70,12 @@ export default function MyTasksPage() {
         return () => window.clearTimeout(timeout);
     }, [loadTasks]);
 
+    // Reset pagination when filters change
+useEffect(() => {
+    setCurrentPage(1);
+}, [search, status, priority]);
+
+
 const taskCounts = useMemo(() => {
     return {
         total: tasks.length,
@@ -82,6 +90,34 @@ const taskCounts = useMemo(() => {
         ).length,
     };
 }, [tasks]);
+
+const totalPages = Math.ceil(tasks.length / ITEMS_PER_PAGE);
+
+const paginatedTasks = tasks.slice(
+    (currentPage - 1) * ITEMS_PER_PAGE,
+    currentPage * ITEMS_PER_PAGE
+);
+
+// Adjust current page when tasks are deleted or filtered
+useEffect(() => {
+    if (currentPage > totalPages && currentPage > 1) {
+        setCurrentPage(totalPages);
+    }
+}, [currentPage, totalPages]);
+
+const startItem =
+    tasks.length === 0
+        ? 0
+        : (currentPage - 1) * ITEMS_PER_PAGE + 1;
+
+const endItem = Math.min(
+    currentPage * ITEMS_PER_PAGE,
+    tasks.length
+);
+
+const goToPage = (page: number) => {
+    setCurrentPage(Math.max(1, Math.min(page, totalPages)));
+};
 
 const isOverdue = (task: Task) => {
     const taskStatus = normalizeStatus(task.status);
@@ -353,7 +389,7 @@ const handleDeleteTask = async (taskId: number) => {
                             </thead>
 
                             <tbody>
-                                {tasks.map((task) => (
+                                {paginatedTasks.map((task) => (
                                     <tr key={task.id}>
                                         <td>
                                             <div className="my-task-title">
@@ -456,6 +492,48 @@ const handleDeleteTask = async (taskId: number) => {
                     </div>
                 )}
             </div>
+            {!loading && tasks.length > 0 && (
+    <div className="team-tasks-pagination">
+        <div className="team-tasks-pagination-info">
+            Showing {startItem}–{endItem} of {tasks.length} tasks
+        </div>
+
+        <div className="team-tasks-pagination-controls">
+            <button
+                type="button"
+                className="team-tasks-page-btn"
+                disabled={currentPage === 1}
+                onClick={() => goToPage(currentPage - 1)}
+            >
+                Previous
+            </button>
+
+            {Array.from({ length: totalPages }, (_, index) => index + 1).map(
+                (page) => (
+                    <button
+                        key={page}
+                        type="button"
+                        className={`team-tasks-page-btn ${
+                            currentPage === page ? "active" : ""
+                        }`}
+                        onClick={() => goToPage(page)}
+                    >
+                        {page}
+                    </button>
+                )
+            )}
+
+            <button
+                type="button"
+                className="team-tasks-page-btn"
+                disabled={currentPage === totalPages}
+                onClick={() => goToPage(currentPage + 1)}
+            >
+                Next
+            </button>
+        </div>
+    </div>
+)}
             <ConfirmDialog
                 open={taskToDelete !== null}
                 title="Delete Task?"

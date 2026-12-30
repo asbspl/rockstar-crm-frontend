@@ -28,6 +28,9 @@ export default function TeamTasksPage() {
     const [priority, setPriority] = useState<TaskPriority | "">("");
     const [employeeId, setEmployeeId] = useState("");
     const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
+    // Pagination
+const [currentPage, setCurrentPage] = useState(1);
+const ITEMS_PER_PAGE = 10;
 
 const normalizeStatus = (value: unknown): string => {
     return String(value ?? "")
@@ -37,30 +40,31 @@ const normalizeStatus = (value: unknown): string => {
         .replace(/\s+/g, " ");
 };
 
-    const loadTasks = useCallback(async () => {
-        try {
-            setLoading(true);
-            setError("");
+const loadTasks = useCallback(async () => {
+    try {
+        setLoading(true);
+        setError("");
 
-            const filters: TaskFilters = {
-                search: search.trim() || undefined,
-                status: status || undefined,
-                priority: priority || undefined,
-            };
+        const filters: TaskFilters = {
+            search: search.trim() || undefined,
+            status: status || undefined,
+            priority: priority || undefined,
+        };
 
-const response = await getTeamTasks(filters);
-setTasks(Array.isArray(response) ? response : []);
+        const response = await getTeamTasks(filters);
 
-        } catch (err: any) {
-            setError(
-                err?.response?.data?.message ||
-                err?.message ||
-                "Unable to load team tasks."
-            );
-        } finally {
-            setLoading(false);
-        }
-    }, [search, status, priority]);
+        setTasks(Array.isArray(response) ? response : []);
+
+    } catch (err: any) {
+        setError(
+            err?.response?.data?.message ||
+            err?.message ||
+            "Unable to load team tasks."
+        );
+    } finally {
+        setLoading(false);
+    }
+}, [search, status, priority]);
 
     const handleDeleteTask = async (taskId: number) => {
         if (deletingTaskId !== null) return;
@@ -131,6 +135,39 @@ setTasks(Array.isArray(response) ? response : []);
             )
         );
     }, [tasks, employeeId]);
+
+    // Pagination Calculation
+const totalPages = Math.ceil(
+    filteredTasks.length / ITEMS_PER_PAGE
+);
+
+const paginatedTasks = useMemo(() => {
+    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+
+    return filteredTasks.slice(
+        startIndex,
+        startIndex + ITEMS_PER_PAGE
+    );
+}, [filteredTasks, currentPage]);
+
+const startItem = filteredTasks.length
+    ? (currentPage - 1) * ITEMS_PER_PAGE + 1
+    : 0;
+
+const endItem = Math.min(
+    currentPage * ITEMS_PER_PAGE,
+    filteredTasks.length
+);
+
+useEffect(() => {
+    if (currentPage > totalPages && currentPage > 1) {
+        setCurrentPage(totalPages);
+    }
+}, [currentPage, totalPages]);
+
+const goToPage = (page: number) => {
+    setCurrentPage(Math.max(1, Math.min(page, totalPages)));
+};
 
 const stats = useMemo(() => {
     const getCount = (expectedStatus: string) => {
@@ -233,12 +270,13 @@ const getStatusClass = (value: TaskStatus) => {
         }
     };
 
-    const clearFilters = () => {
-        setSearch("");
-        setStatus("");
-        setPriority("");
-        setEmployeeId("");
-    };
+const clearFilters = () => {
+    setSearch("");
+    setStatus("");
+    setPriority("");
+    setEmployeeId("");
+    setCurrentPage(1);
+};
 
     return (
         <div className="team-tasks-page">
@@ -294,16 +332,21 @@ const getStatusClass = (value: TaskStatus) => {
                         type="search"
                         placeholder="Search tasks..."
                         value={search}
-                        onChange={(event) => setSearch(event.target.value)}
+                        onChange={(event) => {
+    setSearch(event.target.value);
+    setCurrentPage(1);
+}}
                     />
                 </div>
+
 
                 <select
                     aria-label="Filter by status"
                     value={status}
-                    onChange={(event) =>
-                        setStatus(event.target.value as TaskStatus | "")
-                    }
+onChange={(event) => {
+    setStatus(event.target.value as TaskStatus | "");
+    setCurrentPage(1);
+}}
                 >
                     <option value="">All Statuses</option>
                     <option value="To Do">To Do</option>
@@ -316,9 +359,10 @@ const getStatusClass = (value: TaskStatus) => {
                 <select
                     aria-label="Filter by priority"
                     value={priority}
-                    onChange={(event) =>
-                        setPriority(event.target.value as TaskPriority | "")
-                    }
+onChange={(event) => {
+    setPriority(event.target.value as TaskPriority | "");
+    setCurrentPage(1);
+}}
                 >
                     <option value="">All Priorities</option>
                     <option value="Low">Low</option>
@@ -330,9 +374,10 @@ const getStatusClass = (value: TaskStatus) => {
                 <select
                     aria-label="Filter by employee"
                     value={employeeId}
-                    onChange={(event) =>
-                        setEmployeeId(event.target.value)
-                    }
+onChange={(event) => {
+    setEmployeeId(event.target.value);
+    setCurrentPage(1);
+}}
                 >
                     <option value="">All Employees</option>
 
@@ -409,7 +454,7 @@ const getStatusClass = (value: TaskStatus) => {
                             </thead>
 
                             <tbody>
-                                {filteredTasks.map((task) => (
+                                   {paginatedTasks.map((task) => (
                                     <tr key={task.id}>
                                         <td>
                                             <div className="team-task-title">
@@ -542,6 +587,48 @@ const getStatusClass = (value: TaskStatus) => {
                     </div>
                 )}
             </div>
+                        {!loading && filteredTasks.length > ITEMS_PER_PAGE && (
+                <div className="team-tasks-pagination">
+
+                    <span className="team-tasks-pagination-info">
+                        Showing {startItem} - {endItem} of {filteredTasks.length} tasks
+                    </span>
+
+                    <div className="team-tasks-pagination-buttons">
+
+                        <button
+                            type="button"
+                            disabled={currentPage === 1}
+                            onClick={() => goToPage(currentPage - 1)}
+                        >
+                            Previous
+                        </button>
+
+                        {Array.from(
+                            { length: totalPages },
+                            (_, index) => index + 1
+                        ).map((page) => (
+                            <button
+                                type="button"
+                                key={page}
+                                className={currentPage === page ? "active" : ""}
+                                onClick={() => goToPage(page)}
+                            >
+                                {page}
+                            </button>
+                        ))}
+
+                        <button
+                            type="button"
+                            disabled={currentPage === totalPages}
+                            onClick={() => goToPage(currentPage + 1)}
+                        >
+                            Next
+                        </button>
+
+                    </div>
+                </div>
+            )}
             <ConfirmDialog
                 open={taskToDelete !== null}
                 title="Delete Task?"

@@ -8,6 +8,7 @@ import {
 import ProfileMenu from "../features/auth/components/ProfileMenu.tsx";
 import "./main-layout.css";
 import { getTaskNotifications } from "../features/tasks/api/tasks.api";
+import { getTaskNotificationSocket } from "../features/tasks/services/task-notification-socket";
 
 type MenuItem = {
   label: string;
@@ -278,39 +279,78 @@ function MainLayout() {
 // CHECK UNREAD TASK NOTIFICATIONS
 // ==========================================
 
+
 useEffect(() => {
-  let isMounted = true;
+    let isMounted = true;
 
-  const checkUnreadNotifications = async () => {
-    try {
-      const response = await getTaskNotifications();
+    const socket = getTaskNotificationSocket();
 
-      if (!isMounted) return;
+    const checkUnreadNotifications = async () => {
+        try {
+            const response = await getTaskNotifications();
 
-      const notificationList = Array.isArray(response)
-        ? response
-        : [];
+            if (!isMounted) return;
 
-      setHasUnreadNotifications(
-        notificationList.some((notification) => !notification.is_read)
-      );
-    } catch (error) {
-      console.error("Unable to check task notifications:", error);
+            const notificationList = Array.isArray(response)
+                ? response
+                : [];
+
+            setHasUnreadNotifications(
+                notificationList.some(
+                    (notification) => !notification.is_read
+                )
+            );
+        } catch (error) {
+            console.error(
+                "Unable to check task notifications:",
+                error
+            );
+        }
+    };
+
+    const handleNewNotification = () => {
+        if (!isMounted) return;
+
+        setHasUnreadNotifications(true);
+    };
+
+    const handleSocketConnect = () => {
+        // Initial connection / reconnect zalyavar missed notifications check.
+        void checkUnreadNotifications();
+    };
+
+    const handleReadStateChanged = () => {
+        // User ne notification read keli tar unread indicator refresh.
+        void checkUnreadNotifications();
+    };
+
+    socket.on("task:notification", handleNewNotification);
+    socket.on("connect", handleSocketConnect);
+
+    window.addEventListener(
+        "task-notifications:read-state-changed",
+        handleReadStateChanged
+    );
+
+    if (!socket.connected) {
+        socket.connect();
+    } else {
+        void checkUnreadNotifications();
     }
-  };
 
-  void checkUnreadNotifications();
+    return () => {
+        isMounted = false;
 
-  const interval = window.setInterval(
-    checkUnreadNotifications,
-    30 * 1000
-  );
+        socket.off("task:notification", handleNewNotification);
+        socket.off("connect", handleSocketConnect);
 
-  return () => {
-    isMounted = false;
-    window.clearInterval(interval);
-  };
-}, [location.pathname]);
+        window.removeEventListener(
+            "task-notifications:read-state-changed",
+            handleReadStateChanged
+        );
+    };
+}, []);
+
 
   const closeSidebar = () => {
     setMenuOpen(false);

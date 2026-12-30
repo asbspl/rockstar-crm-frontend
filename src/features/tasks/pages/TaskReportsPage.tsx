@@ -157,6 +157,11 @@ export default function TaskReportsPage() {
     const [fromDate, setFromDate] = useState("");
     const [toDate, setToDate] = useState("");
 
+    const [employeeCurrentPage, setEmployeeCurrentPage] = useState(1);
+const [taskCurrentPage, setTaskCurrentPage] = useState(1);
+
+const ITEMS_PER_PAGE = 10;
+
     // ========================================================
     // LOAD EMPLOYEE OPTIONS
     // ========================================================
@@ -552,6 +557,46 @@ const filteredEmployeeOptions = useMemo(() => {
     ]);
 
     // ========================================================
+// EMPLOYEE REPORT PAGINATION
+// ========================================================
+
+const employeeTotalPages = Math.ceil(
+    employeeReports.length / ITEMS_PER_PAGE
+);
+
+const paginatedEmployeeReports = employeeReports.slice(
+    (employeeCurrentPage - 1) * ITEMS_PER_PAGE,
+    employeeCurrentPage * ITEMS_PER_PAGE
+);
+
+const employeeStartItem =
+    employeeReports.length === 0
+        ? 0
+        : (employeeCurrentPage - 1) * ITEMS_PER_PAGE + 1;
+
+const employeeEndItem = Math.min(
+    employeeCurrentPage * ITEMS_PER_PAGE,
+    employeeReports.length
+);
+
+const goToEmployeePage = (page: number) => {
+    setEmployeeCurrentPage(
+        Math.max(1, Math.min(page, employeeTotalPages))
+    );
+};
+
+useEffect(() => {
+    if (
+        employeeCurrentPage > employeeTotalPages &&
+        employeeCurrentPage > 1
+    ) {
+        setEmployeeCurrentPage(
+            Math.max(1, employeeTotalPages)
+        );
+    }
+}, [employeeCurrentPage, employeeTotalPages]);
+
+    // ========================================================
     // VISIBLE DASHBOARD
     // ========================================================
 
@@ -603,6 +648,46 @@ const filteredEmployeeOptions = useMemo(() => {
                     : 0,
         };
     }, [visibleTasks]);
+
+    // ========================================================
+// TASK DETAILS PAGINATION
+// ========================================================
+
+const taskTotalPages = Math.ceil(
+    visibleTasks.length / ITEMS_PER_PAGE
+);
+
+const paginatedTaskDetails = visibleTasks.slice(
+    (taskCurrentPage - 1) * ITEMS_PER_PAGE,
+    taskCurrentPage * ITEMS_PER_PAGE
+);
+
+const taskStartItem =
+    visibleTasks.length === 0
+        ? 0
+        : (taskCurrentPage - 1) * ITEMS_PER_PAGE + 1;
+
+const taskEndItem = Math.min(
+    taskCurrentPage * ITEMS_PER_PAGE,
+    visibleTasks.length
+);
+
+const goToTaskPage = (page: number) => {
+    setTaskCurrentPage(
+        Math.max(1, Math.min(page, taskTotalPages))
+    );
+};
+
+useEffect(() => {
+    if (
+        taskCurrentPage > taskTotalPages &&
+        taskCurrentPage > 1
+    ) {
+        setTaskCurrentPage(
+            Math.max(1, taskTotalPages)
+        );
+    }
+}, [taskCurrentPage, taskTotalPages]);
 
     // ========================================================
     // PRIORITY REPORT
@@ -728,7 +813,15 @@ const clearFilters = () => {
     setToDate("");
     setSelectedEmployeeId("");
     setEmployeeSearch("");
+    setEmployeeCurrentPage(1);
+setTaskCurrentPage(1);
 };
+
+useEffect(() => {
+    setEmployeeCurrentPage(1);
+    setTaskCurrentPage(1);
+}, [fromDate, toDate, selectedEmployeeId]);
+
 
     const hasActiveFilters =
         Boolean(fromDate || toDate || selectedEmployeeId);
@@ -1051,7 +1144,7 @@ const clearFilters = () => {
                                     </thead>
 
                                     <tbody>
-                                        {employeeReports.map((employee) => (
+                                        {paginatedEmployeeReports.map((employee) => (
                                             <tr key={employee.report_key}>
                                                 <td>{employee.employee_name}</td>
                                                 <td>{employee.employee_role}</td>
@@ -1074,6 +1167,54 @@ const clearFilters = () => {
                                 </table>
                             </div>
                         )}
+
+                        {employeeReports.length > 0 && (
+    <div className="team-tasks-pagination">
+        <div className="team-tasks-pagination-info">
+            Showing {employeeStartItem}–{employeeEndItem} of {employeeReports.length} employees
+        </div>
+
+        <div className="team-tasks-pagination-controls">
+            <button
+                type="button"
+                className="team-tasks-page-btn"
+                disabled={employeeCurrentPage === 1}
+                onClick={() =>
+                    goToEmployeePage(employeeCurrentPage - 1)
+                }
+            >
+                Previous
+            </button>
+
+            {Array.from(
+                { length: employeeTotalPages },
+                (_, index) => index + 1
+            ).map((page) => (
+                <button
+                    key={page}
+                    type="button"
+                    className={`team-tasks-page-btn ${
+                        employeeCurrentPage === page ? "active" : ""
+                    }`}
+                    onClick={() => goToEmployeePage(page)}
+                >
+                    {page}
+                </button>
+            ))}
+
+            <button
+                type="button"
+                className="team-tasks-page-btn"
+                disabled={employeeCurrentPage === employeeTotalPages}
+                onClick={() =>
+                    goToEmployeePage(employeeCurrentPage + 1)
+                }
+            >
+                Next
+            </button>
+        </div>
+    </div>
+)}
 
                     </section>
 
@@ -1101,7 +1242,7 @@ const clearFilters = () => {
                                     </thead>
 
                                     <tbody>
-                                        {visibleTasks.map((task) => (
+{paginatedTaskDetails.map((task) => (
                                             <tr key={task.id}>
                                                 <td>{task.title}</td>
                                                 <td>{task.status}</td>
@@ -1128,6 +1269,54 @@ const clearFilters = () => {
                                 </table>
                             </div>
                         )}
+
+                        {visibleTasks.length > 0 && (
+    <div className="team-tasks-pagination">
+        <div className="team-tasks-pagination-info">
+            Showing {taskStartItem}–{taskEndItem} of {visibleTasks.length} tasks
+        </div>
+
+        <div className="team-tasks-pagination-controls">
+            <button
+                type="button"
+                className="team-tasks-page-btn"
+                disabled={taskCurrentPage === 1}
+                onClick={() =>
+                    goToTaskPage(taskCurrentPage - 1)
+                }
+            >
+                Previous
+            </button>
+
+            {Array.from(
+                { length: taskTotalPages },
+                (_, index) => index + 1
+            ).map((page) => (
+                <button
+                    key={page}
+                    type="button"
+                    className={`team-tasks-page-btn ${
+                        taskCurrentPage === page ? "active" : ""
+                    }`}
+                    onClick={() => goToTaskPage(page)}
+                >
+                    {page}
+                </button>
+            ))}
+
+            <button
+                type="button"
+                className="team-tasks-page-btn"
+                disabled={taskCurrentPage === taskTotalPages}
+                onClick={() =>
+                    goToTaskPage(taskCurrentPage + 1)
+                }
+            >
+                Next
+            </button>
+        </div>
+    </div>
+)}
 
                     </section>
 
