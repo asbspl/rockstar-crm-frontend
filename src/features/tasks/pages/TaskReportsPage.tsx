@@ -148,7 +148,7 @@ export default function TaskReportsPage() {
 
     const [employeeOptions, setEmployeeOptions] = useState<TaskEmployeeOption[]>([]);
     const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
-    const [employeeSearch, setEmployeeSearch] = useState("");
+    const [, setEmployeeSearch] = useState("");
 
     const [tasks, setTasks] = useState<ReportTask[]>([]);
     const [loading, setLoading] = useState(true);
@@ -198,28 +198,28 @@ const ITEMS_PER_PAGE = 10;
 // SEARCH EMPLOYEES BY NAME OR EMPLOYEE CODE
 // ========================================================
 
-const filteredEmployeeOptions = useMemo(() => {
-    const search = employeeSearch.trim().toLowerCase();
+// const filteredEmployeeOptions = useMemo(() => {
+//     const search = employeeSearch.trim().toLowerCase();
 
-    if (!search) {
-        return employeeOptions;
-    }
+//     if (!search) {
+//         return employeeOptions;
+//     }
 
-    return employeeOptions.filter((employee) => {
-        const employeeName = String(
-            employee.employee_name || ""
-        ).toLowerCase();
+//     return employeeOptions.filter((employee) => {
+//         const employeeName = String(
+//             employee.employee_name || ""
+//         ).toLowerCase();
 
-        const employeeCode = String(
-            employee.employee_code || ""
-        ).toLowerCase();
+//         const employeeCode = String(
+//             employee.employee_code || ""
+//         ).toLowerCase();
 
-        return (
-            employeeName.includes(search) ||
-            employeeCode.includes(search)
-        );
-    });
-}, [employeeOptions, employeeSearch]);
+//         return (
+//             employeeName.includes(search) ||
+//             employeeCode.includes(search)
+//         );
+//     });
+// }, [employeeOptions, employeeSearch]);
 
     // ========================================================
     // LOAD REPORTS

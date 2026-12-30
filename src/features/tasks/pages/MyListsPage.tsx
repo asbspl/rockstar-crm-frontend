@@ -4,7 +4,6 @@ import {
     ArrowLeft,
     Plus,
     Folder,
-    MoreHorizontal,
     Pencil,
     Trash2,
     X,

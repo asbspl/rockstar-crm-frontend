@@ -13,7 +13,7 @@ import { Check, Search } from "lucide-react";
 import { getAccessToken, getRefreshToken } from "../../auth/api/auth.api";
 import { env } from "../../../config/env";
 // import PuneAreaLayers from "../components/PuneAreaLayers";
-import puneAreaData from "../data/puneAreaData.json";
+// import puneAreaData from "../data/puneAreaData.json";
 
 import { useAuthContext } from "../../../contexts/useAuthContext";
 import {

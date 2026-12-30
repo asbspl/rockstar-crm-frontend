@@ -244,23 +244,23 @@ const handleMarkAllRead = async () => {
     // FORMAT DATE
     // ==========================================
 
-    const formatDate = (date?: string | null) => {
-        if (!date) return "";
+    // const formatDate = (date?: string | null) => {
+    //     if (!date) return "";
 
-        const parsedDate = new Date(date);
+    //     const parsedDate = new Date(date);
 
-        if (Number.isNaN(parsedDate.getTime())) {
-            return "";
-        }
+    //     if (Number.isNaN(parsedDate.getTime())) {
+    //         return "";
+    //     }
 
-        return parsedDate.toLocaleString("en-IN", {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-        });
-    };
+    //     return parsedDate.toLocaleString("en-IN", {
+    //         day: "2-digit",
+    //         month: "short",
+    //         year: "numeric",
+    //         hour: "2-digit",
+    //         minute: "2-digit",
+    //     });
+    // };
 
     // ==========================================
     // NOTIFICATION ICON
